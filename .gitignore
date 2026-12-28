@@ -1,0 +1,29 @@
+.claude/
+*.pyc
+__pycache__/
+
+# Playwright test artifacts
+.playwright-mcp/
+
+# Test/verification screenshots
+[0-9][0-9]-*.png
+
+CLAUDE.md
+
+.vscode/
+
+# Local notes, secrets and project files never go to a public repo
+TOOLS_SPEC.md
+.env*
+*settings.local.json
+*token*.json
+*secret*.json
+*credential*.json
+*.rvt
+*.rfa
+*.rte
+*.pdf
+*.xls*
+*.doc*
+*.log
+*.zip
