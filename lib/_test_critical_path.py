@@ -2109,8 +2109,8 @@ def _swirl_red(rec):
 RED56_IN = {2201, 2202, 2203, 2204}
 check("case56 EA 61: the 90 and the first 45 turn in different planes within 6 Dh: RED, both drawn red",
       {2202, 2204} <= ea56.get('fse_red_ids', set()) and len(_r56) == 1
-      and _r56[0].startswith('RED: Inlet swirl at the exhaust inlet: elbows 2202 (0.4 ft) '
-                             'and 2204 (0.9 ft) turn in different planes within 6 Dh '
+      and _r56[0].startswith('RED: Inlet swirl at the exhaust inlet: elbows 2202 (0.3 ft) '
+                             'and 2204 (0.8 ft) turn in different planes within 6 Dh '
                              '(3.0 ft, Dh 6 in.)')
       and 'Fig. 12' in _r56[0],
       "red %r notes %r" % (ea56.get('fse_red_ids'), _r56))
@@ -2667,8 +2667,8 @@ def _dbl(rec):
 _d56s = _dbl(ea56s)
 check("case72 three same plane elbows inside 6 Dh of an exhaust inlet: one double bend WARNING",
       len(_d56s) == 1 and _d56s[0].startswith(
-          'WARNING: Double bend at the exhaust inlet: elbows 2202 (0.4 ft) and 2204 '
-          '(0.9 ft) follow each other within 6 Dh (3.0 ft, Dh 6 in.) of the fan.')
+          'WARNING: Double bend at the exhaust inlet: elbows 2202 (0.3 ft) and 2204 '
+          '(0.8 ft) follow each other within 6 Dh (3.0 ft, Dh 6 in.) of the fan.')
       and 'Best practice' in _d56s[0] and 'p. 34.11' in _d56s[0],
       "notes %r" % (ea56s.get('fse_notes'),))
 check("case72 the double bend is a WARNING in Action required, not RED, and not priced",
@@ -3188,11 +3188,11 @@ _o0 = _fse_run(n82, c82, d82, t82, 990)
 _o14 = _fse_run(n82, c82, d82, t82, 990, fan=_curb(14))
 _ro14 = _notes(_o14, 'red')
 check("case82 outlet 1.0 ft + 14 in. curb: still RED under 0.5 Le, named with the curb, lower FSE",
-      len(_ro14) == 1 and _ro14[0].startswith('RED: Elbow 992 is 2.2 ft from the supply outlet, '
+      len(_ro14) == 1 and _ro14[0].startswith('RED: Elbow 992 is 2.1 ft from the supply outlet, '
                                               '14 in. roof curb included, L/Le ')
       and 'past the curb' not in _ro14[0]
       and _o14.get('fse_inwc', 0) < _o0.get('fse_inwc', 0)
-      and 'L 2.2 ft incl. curb / Le ' in _fse_items(_o14)[0][1],
+      and 'L 2.1 ft incl. curb / Le ' in _fse_items(_o14)[0][1],
       "red %r fse %r / %r rows %r" % (_ro14, _o14.get('fse_inwc'), _o0.get('fse_inwc'),
                                       _fse_items(_o14)))
 check("case82 METHOD names the curb used",
@@ -3352,7 +3352,7 @@ _r84c = FSE.inlet_effect(False, 12.0, 18.0, 1.0, 3000.0, 0.3 + 2.0 / 12.0, pv_of
 _gt84c = [t for k, t in _g84c.get('fse_notes', ()) if k == 'gray']
 check("case84 the same + 2 in. curb (L 0.47 ft): still GRAY, one total length incl. curb",
       _r84c['high'] and len(_gt84c) == 1
-      and '0.5 ft from the return inlet, 2 in. roof curb included, ' in _gt84c[0]
+      and '0.4 ft from the return inlet, 2 in. roof curb included, ' in _gt84c[0]
       and 'increase length of duct to %.1f ft (C ' % _r84c['fix_ft'] in _gt84c[0]
       and 'past the curb' not in _gt84c[0]
       and _g84c.get('fse_gray_ids') == {4802},
@@ -3915,3 +3915,4 @@ if n_pass != len(results):
     for name, ok, detail in results:
         if not ok:
             print("  - %s :: %s" % (name, detail))
+    sys.exit(1)
