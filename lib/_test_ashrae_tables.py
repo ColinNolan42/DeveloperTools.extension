@@ -100,7 +100,8 @@ SPOT = {
     'CR3-17': [(0.25, 0.0, 0.00), (0.25, 100.0, 2.53), (8.00, 0.4, 0.43),
                (8.00, 100.0, 1.61), (1.50, 1.8, 4.01)],
     'CR3-17_Kr': [(10, 1.40), (60, 1.09), (500, 1.00)],
-    'SR4-1': [(0.10, 10, 0.05), (0.10, 60, 0.08), (1.00, 180, 1.00),
+    # The book prints 1.00 at (1.00, 180), a misprint read as 0.00.
+    'SR4-1': [(0.10, 10, 0.05), (0.10, 60, 0.08), (1.00, 180, 0.00),
               (16.00, 10, 66.56), (16.00, 180, 250.88)],
     'ER4-1': [(0.06, 10, 0.26), (0.10, 60, 0.82), (6.00, 120, 10.20), (10.00, 180, 43.10)],
     'SD4-1': [(0.10, 10, 0.05), (2.00, 10, 0.44), (16.00, 30, 153.60), (16.00, 180, 225.28)],
@@ -421,6 +422,19 @@ class TestJunctionLookups(unittest.TestCase):
         self.assertAlmostEqual(cc, 0.30, places=6)
         self.assertTrue(any('this split is Qb/Qc 0.80' in n and 'converted at Qb/Qc 0.5' in n
                             for n in notes), notes)
+
+    def test_abrupt_small_size_change_is_not_a_full_velocity_head(self):
+        """SR4-1 misprint: a 180 deg supply transition near equal areas blended
+        toward the printed 1.00 (Co 0.71 at Ao/A1 0.8, 1.10 at 1.25)."""
+        for ratio, want in ((0.8, 0.108), (1.25, 0.35)):
+            c, _label, _notes = self.af.transition_c(
+                True, 'rect', 'rect', 1.0, ratio, 180.0)
+            self.assertAlmostEqual(c, want, places=3)
+        for key in ('SR4-1', 'SD4-1', 'SD4-2', 'SR4-3', 'ER4-1', 'ED4-1',
+                    'ER4-3', 'ED4-2'):
+            t = self.af.table(key)
+            row = t['C'][t['rows']['values'].index(1.0)]
+            self.assertEqual(row, [0.0] * len(row), key)
 
     def test_mitered_45_reads_cr3_6_with_float_noise(self):
         # Revit can read a 45 deg elbow as 45.0000001 (Colin, 2026-11-11,
