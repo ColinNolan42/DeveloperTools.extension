@@ -903,7 +903,8 @@
         "name": "Qs/Qc",
         "values": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
       },
-      "C": [2.15, 11.91, 6.54, 3.74, 2.23, 1.33, 0.76, 0.38, 0.1]
+      "notes": "The book prints 2.15 at Qs/Qc 0.1, read as a misprint of 22.15: the row falls from 22.15 through 11.91 and 6.54, Cs x (Qs/Qc)^2 is then a smooth curve, and the ASHRAE table installed with Revit (revised 2002 and 2006) has 22.15 with the other values the same (Colin, 2026-12-28).",
+      "C": [22.15, 11.91, 6.54, 3.74, 2.23, 1.33, 0.76, 0.38, 0.1]
     },
     "ER5-3_Cb": {
       "fitting": "ER5-3",
@@ -939,7 +940,8 @@
         "name": "Qs/Qc",
         "values": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
       },
-      "C": [2.15, 11.91, 6.54, 3.74, 2.23, 1.33, 0.76, 0.38, 0.1]
+      "notes": "The book prints 2.15 at Qs/Qc 0.1, read as a misprint of 22.15: the row falls from 22.15 through 11.91 and 6.54, Cs x (Qs/Qc)^2 is then a smooth curve, and the ASHRAE table installed with Revit (revised 2002 and 2006) has 22.15 with the other values the same (Colin, 2026-12-28).",
+      "C": [22.15, 11.91, 6.54, 3.74, 2.23, 1.33, 0.76, 0.38, 0.1]
     },
     "ER5-4": {
       "fitting": "ER5-4",

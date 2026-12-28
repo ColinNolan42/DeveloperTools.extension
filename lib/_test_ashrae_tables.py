@@ -129,9 +129,10 @@ SPOT = {
     'SD5-24_Cs': [(0.1, 0.1, 0.13), (0.9, 0.1, 36.45), (0.9, 0.9, 0.13)],
     'SR5-14': [(0.5, 0.30), (1.0, 1.00)],
     'ER5-2_Cb': [(0.1, -12.25), (0.5, 1.27), (1.0, 1.49)],
-    'ER5-2_Cs': [(0.1, 2.15), (0.2, 11.91), (0.9, 0.10)],
+    # The book prints 2.15 at 0.1 in both, a misprint read as 22.15.
+    'ER5-2_Cs': [(0.1, 22.15), (0.2, 11.91), (0.9, 0.10)],
     'ER5-3_Cb': [(0.1, -18.00), (0.5, 0.76), (1.0, 0.91)],
-    'ER5-3_Cs': [(0.1, 2.15), (0.4, 3.74), (0.9, 0.10)],
+    'ER5-3_Cs': [(0.1, 22.15), (0.4, 3.74), (0.9, 0.10)],
     'ER5-4': [(0.5, 0.23), (1.0, 0.28)],
     'ED5-2_Cb': [(0.2, 0.2, 0.1, -25.19), (0.7, 1.0, 0.9, -0.03), (0.8, 0.2, 0.5, 1.03),
                  (1.0, 1.0, 0.9, -0.75)],
@@ -435,6 +436,17 @@ class TestJunctionLookups(unittest.TestCase):
             t = self.af.table(key)
             row = t['C'][t['rows']['values'].index(1.0)]
             self.assertEqual(row, [0.0] * len(row), key)
+
+    def test_return_tap_low_straight_flow_is_not_near_zero(self):
+        """ER5-2 / ER5-3 Cs misprint: 2.15 at Qs/Qc 0.1 priced the air passing
+        the tap at Cc,s 0.02; read as 22.15 it is 0.22 and the row only falls."""
+        for shape in ('rect', 'round'):
+            c, _label, _notes = self.af.tap_main_c(
+                False, shape, 'rect', True, 1.0, 0.1)
+            self.assertAlmostEqual(c, 0.2215, places=3)
+        for key in ('ER5-2_Cs', 'ER5-3_Cs'):
+            row = self.af.table(key)['C']
+            self.assertEqual(row, sorted(row, reverse=True), key)
 
     def test_mitered_45_reads_cr3_6_with_float_noise(self):
         # Revit can read a 45 deg elbow as 45.0000001 (Colin, 2026-11-11,
