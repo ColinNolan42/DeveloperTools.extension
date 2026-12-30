@@ -1020,6 +1020,10 @@ def same_file(a, b):
     return os.path.normcase(a) == os.path.normcase(b)
 
 
+def same_source(link, path, sheet):
+    return same_file(link["path"], path) and link["sheet"] == sheet
+
+
 def find_schedule(links, path, sheet):
     """Name of the project schedule a tab belongs to, or None when it is new.
 
@@ -1029,7 +1033,7 @@ def find_schedule(links, path, sheet):
     """
     name = view_name(path, sheet)
     linked = [n for n in sorted(links) if links[n] and
-              same_file(links[n]["path"], path) and links[n]["sheet"] == sheet]
+              same_source(links[n], path, sheet)]
     if linked and name not in linked:
         return linked[0]
     return name if name in links else None
@@ -1191,15 +1195,17 @@ def import_tabs(DB, doc, picks, ask, unread=()):
         moved = []
         for j in jobs:
             link = get_link(j.vs) if j.vs is not None else None
-            if link and not same_file(link["path"], j.src.path):
-                moved.append((j, "\n  Now linked to: %s\n  You picked: %s" % (
-                    link["path"], j.src.path)))
+            if link and not same_source(link, j.src.path, j.sheet):
+                moved.append((j, "\n  Now linked to: %s (tab: %s)"
+                              "\n  You picked: %s (tab: %s)" % (
+                                  link["path"], link["sheet"],
+                                  j.src.path, j.sheet)))
         jobs, kept = confirm(
             jobs, moved,
-            "These schedules come from a different workbook:",
-            "Use New File replaces their contents and link. Keep Old Link "
+            "These schedules come from a different workbook or tab:",
+            "Use New Tab replaces their contents and link. Keep Old Link "
             "leaves them unchanged.",
-            ("Use New File", "Keep Old Link"), ask)
+            ("Use New Tab", "Keep Old Link"), ask)
     except Cancelled:
         return [], "Import cancelled. Nothing was changed.", False
 
@@ -1228,7 +1234,7 @@ def import_tabs(DB, doc, picks, ask, unread=()):
     return done, report(first, [
         ("NOT imported:", problems),
         ("Left out, formula errors:", left_out),
-        ("Left out, still linked to the old file:", kept),
+        ("Left out, still linked to the old file or tab:", kept),
         ("Imported with formula errors, fix in Excel and reload:", errors),
         ("Blank, zero or dash rows left out:",
          ["%s: %d" % (j.name, j.data["skipped"]) for j in wrote
@@ -1508,9 +1514,13 @@ class TabRow(object):
         name = find_schedule(links, src.path, sheet)
         self.state = "New"
         if name is not None:
-            self.state = "Will be updated" if not links[name] or \
-                same_file(links[name]["path"], src.path) \
-                else "Update, other file"
+            link = links[name]
+            if not link or same_source(link, src.path, sheet):
+                self.state = "Will be updated"
+            elif same_file(link["path"], src.path):
+                self.state = "Update, other tab"
+            else:
+                self.state = "Update, other file"
 
 
 def tabs_window(rows, many, problems, current=None):

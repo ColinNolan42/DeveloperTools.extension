@@ -250,6 +250,66 @@ class TestWhichSchedule(ImportCase):
             self.assertIn(second.path, problems[0])
 
 
+class TestReplaceQuestion(ImportCase):
+    """A schedule linked to something else is never replaced unasked."""
+
+    def run_import(self, linked_to, answer):
+        """Import FANS over "XL - Mech - FANS". Returns (names written,
+        message, questions asked)."""
+        src = self.book("Mech.xlsx", FANS=["EF-1"], RTU=["RTU-1"])
+        path, sheet = linked_to(src.path)
+        view = mock.Mock()
+        view.Name = "XL - Mech - FANS"
+        asked, wrote = [], []
+
+        def ask(text, yes, no):
+            asked.append(text)
+            return answer
+
+        def undo(doc, title, write):
+            done = []
+            write(done)
+            return done
+
+        with mock.patch.object(xl, "imported", return_value=[
+                (view, link(path, sheet))]), \
+                mock.patch.object(xl, "get_link",
+                                  return_value=link(path, sheet)), \
+                mock.patch.object(xl, "as_one_undo", undo), \
+                mock.patch.object(xl, "write_schedule",
+                                  lambda *a: wrote.append(a[4])):
+            done, message, _ = xl.import_tabs(None, None, [(src, "FANS")],
+                                              ask)
+        self.assertEqual(done, wrote)
+        return done, message, asked
+
+    def test_another_tab_of_the_same_workbook_is_asked_about(self):
+        done, message, asked = self.run_import(lambda p: (p, "RTU"), False)
+        self.assertEqual(done, [])
+        self.assertEqual(len(asked), 1)
+        self.assertIn("(tab: RTU)", asked[0])
+        self.assertIn("(tab: FANS)", asked[0])
+        self.assertIn("XL - Mech - FANS", message)
+
+    def test_closing_the_question_changes_nothing(self):
+        done, message, _ = self.run_import(lambda p: (p, "RTU"), None)
+        self.assertEqual(done, [])
+        self.assertIn("Nothing was changed", message)
+
+    def test_yes_replaces_it(self):
+        done, _, asked = self.run_import(lambda p: (p, "RTU"), True)
+        self.assertEqual((done, len(asked)), (["XL - Mech - FANS"], 1))
+
+    def test_another_workbook_is_still_asked_about(self):
+        done, _, asked = self.run_import(
+            lambda p: ("G:\\x\\Mech.xlsx", "FANS"), False)
+        self.assertEqual((done, len(asked)), ([], 1))
+
+    def test_its_own_tab_updates_without_a_question(self):
+        done, _, asked = self.run_import(lambda p: (p, "FANS"), False)
+        self.assertEqual((done, asked), (["XL - Mech - FANS"], []))
+
+
 class TestStoredLink(unittest.TestCase):
 
     NAMES = (u"Caf\u00e9", u"40\u00b0F Cooler", u"\u00d8 Duct",
@@ -402,6 +462,8 @@ class TestSmallRules(unittest.TestCase):
         old = os.path.join("old", "Mech.xlsx")
         for links, state in (({}, "New"), ({name: None}, "Will be updated"),
                              ({name: link(src.path)}, "Will be updated"),
+                             ({name: link(src.path, "RTU")},
+                              "Update, other tab"),
                              ({name: link(old)}, "Update, other file")):
             self.assertEqual(xl.TabRow(src, "FANS", "", links).state, state)
 
