@@ -483,9 +483,10 @@ class TestButton(unittest.TestCase):
 
     def test_a_sheet_with_no_folder_to_copy_is_named(self):
         message, _data = self.press(1)
-        self.assertNotIn('by hand', message)        # Comments says MECHANICAL
+        self.assertNotIn('Project Browser', message)        # Comments says MECHANICAL
         message, _data = self.press(9, sheet_prefix='G')
-        self.assertIn('no sheet like G005, G006', message)
+        self.assertIn('Sheet G005, G006 may show under ???', message)
+        self.assertIn('not affect the PDF', message)
 
     def test_an_error_without_text_is_still_an_error(self):
         self.press(1)

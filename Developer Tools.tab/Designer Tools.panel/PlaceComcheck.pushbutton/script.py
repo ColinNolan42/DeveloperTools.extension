@@ -664,9 +664,9 @@ if error is not None:
                      + notes))
 
 if unfiled:
-    notes.append("There is no sheet like {} to copy the browser folder from. "
-                 "File it in the Project Browser by hand.".format(
-                     ", ".join(unfiled)))
+    notes.append("Sheet {} may show under ??? in Revit's Project Browser, "
+                 "because this model has no similar sheets to match. This does "
+                 "not affect the PDF.".format(", ".join(unfiled)))
 if saved:
     notes.append("PDF saved: {}".format(saved['path']))
     # A whole report can also be on another discipline's sheets: keep it then.
