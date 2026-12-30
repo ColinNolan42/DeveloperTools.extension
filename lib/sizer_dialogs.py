@@ -1572,6 +1572,7 @@ def show_comcheck_dialog(title, data, use_theme=True):
     data: titleblocks [name], sizes {name: layout defaults}, resolution,
           load(token or None) -> (projects, message), where a token given is
           saved first and projects is None when there is no list to show,
+          shared_token: True when the RJA token file is there, so none is asked,
           filter(projects, text), label(project),
           sets [{label, size, sections, folder}] already on sheets,
           first_set (index, -1 to ask, None to open on new sheets),
@@ -1651,7 +1652,7 @@ def show_comcheck_dialog(title, data, use_theme=True):
         state['projects'] = projects or []
         fill_list()
         tb_status.Text = message
-        show_if(pnl_token, projects is None)
+        show_if(pnl_token, projects is None and not data['shared_token'])
         pick_placed_project()
 
     def guarded(action):
@@ -1741,6 +1742,8 @@ def show_comcheck_dialog(title, data, use_theme=True):
     rb_update.Checked += guarded(on_mode)
     rb_new.Checked += guarded(on_mode)
     cb_sets.SelectionChanged += guarded(on_set)
+    # With the shared RJA token in place there is nothing to type.
+    show_if(_named(win, 'btn_token'), not data['shared_token'])
     show_if(_named(win, 'pnl_mode'), bool(data['sets']))
     show_if(_named(win, 'pnl_update'), False)
     tb_prefix.Text = data['prefix']

@@ -5,8 +5,9 @@
 # Read only toward COMcheck: it lists projects, reads one, and asks for its
 # report. It never saves a project, so "final submission" stays on the website.
 #
-# The access token is kept per Windows user, encrypted by Windows, outside this
-# folder. It shall never be written in code, printed, or put in an error
+# The access token is the shared RJA one, in a file beside the released
+# extension, or one kept per Windows user, encrypted by Windows. Both are
+# outside this folder. It shall never be written in code, printed, or put in an error
 # message: this repository is public.
 #
 # IronPython 2.7 / pyRevit, and plain CPython for the tests. No Revit imports.
@@ -29,7 +30,7 @@ SECTIONS = [
 ]
 
 # RJA shares one COMcheck account, and a new token stops the one in use.
-TOKEN_HELP = ('Ask Colin Nolan for the RJA token. Do not generate a new one on '
+TOKEN_HELP = ('See Colin Nolan about the RJA token. Do not generate a new one on '
               'COMcheck Web: that stops the tool for everyone else.')
 
 
@@ -70,8 +71,30 @@ def _dpapi(data, protect):
     return bytes(bytearray(done))
 
 
+def shared_token_path():
+    """The RJA token for everyone (Colin, 2026-12-30: only RJA staff can open
+    that folder). It sits beside the .extension folder, never in it, so it
+    cannot be committed to this public repository."""
+    lib = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(os.path.dirname(os.path.dirname(lib)),
+                        'comcheck_token.txt')
+
+
+def has_shared_token():
+    return os.path.isfile(shared_token_path())
+
+
 def read_token(crypt=None):
-    """The saved token, or None when none is saved."""
+    """The shared RJA token, else the one saved for this Windows user, or None
+    when there is neither. Shared first, so a new token reaches everyone."""
+    if has_shared_token():
+        try:
+            with open(shared_token_path(), 'rb') as f:
+                raw = f.read().replace(b'\xef\xbb\xbf', b'')     # Notepad mark
+            return clean_token(raw.decode('ascii'))
+        except Exception:
+            raise TokenError('The shared COMcheck token file could not be '
+                             'read. ' + TOKEN_HELP)
     path = token_path()
     if not os.path.isfile(path):
         return None

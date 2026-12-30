@@ -346,6 +346,7 @@ values = ui_helpers.show_comcheck_dialog(TITLE, {
     'sizes': LAYOUT_DEFAULTS,
     'resolution': DEFAULT_RESOLUTION,
     'load': load_projects,
+    'shared_token': comcheck_web.has_shared_token(),
     'filter': comcheck_web.filter_projects,
     'label': comcheck_web.project_label,
     'sets': [{'label': comcheck_sheets.set_label(found),

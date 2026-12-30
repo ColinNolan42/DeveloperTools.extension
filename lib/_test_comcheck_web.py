@@ -249,6 +249,26 @@ class TestToken(unittest.TestCase):
                 os.environ['APPDATA'] = old
             shutil.rmtree(folder)
 
+    def test_the_shared_token_comes_first_and_stays_out_of_the_repo(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(cw.__file__)))
+        self.assertEqual(os.path.dirname(cw.shared_token_path()),
+                         os.path.dirname(root))
+        folder, kept = tempfile.mkdtemp(), cw.shared_token_path
+        path = os.path.join(folder, 'comcheck_token.txt')
+        cw.shared_token_path = lambda: path
+        try:
+            self.assertFalse(cw.has_shared_token())
+            for text in (TOKEN, '\xef\xbb\xbf' + TOKEN + '\r\n'):
+                with open(path, 'wb') as f:
+                    f.write(text.encode('latin-1'))
+                self.assertEqual(cw.read_token(), TOKEN)
+            with open(path, 'wb') as f:
+                f.write(b'')
+            self.assertRaises(cw.TokenError, cw.read_token)
+        finally:
+            cw.shared_token_path = kept
+            shutil.rmtree(folder)
+
     def test_no_token_in_this_public_repo(self):
         """Any long run of mixed letters and digits in the tool's files."""
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
