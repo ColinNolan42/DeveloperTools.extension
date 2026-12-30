@@ -1,6 +1,7 @@
 # encoding: utf-8
 # COMCHECK PDF PLACER - pyRevit Script
-# Place Comcheck PDF pages on Revit sheets in a 4x2 grid
+# Place COMcheck PDF pages on Revit sheets in a 4x2 grid. The PDF comes from
+# COMcheck Web (lib/comcheck_web.py) or from a file already downloaded.
 
 import os
 import re
@@ -13,6 +14,11 @@ from Autodesk.Revit.UI import *
 from pyrevit import forms, revit, script
 import System
 from System import Array
+
+import comcheck_web
+import ui_helpers
+
+TITLE = "Place COMcheck"
 
 doc = revit.doc
 uidoc = revit.uidoc
@@ -93,19 +99,7 @@ LAYOUT_DEFAULTS = {
 DEFAULT_RESOLUTION = 600
 
 
-# 1. User picks PDF
-pdf_path = forms.pick_file(file_ext='pdf', title='Select Comcheck PDF')
-if not pdf_path:
-    script.exit()
-
-with open(pdf_path, 'rb') as f:
-    pdf_bytes = f.read()
-
-# Page size used to fit each placed image within its grid cell without distortion
-# or overlap into neighboring cells. Falls back to US Letter portrait (COMcheck default).
-PAGE_W, PAGE_H = detect_pdf_page_size(pdf_bytes) or (8.5, 11.0)
-
-# 2. Titleblock collection (needed to populate the form's combobox)
+# 1. Titleblock collection (needed to populate the form's combobox)
 tb_collector = FilteredElementCollector(doc)\
     .OfCategory(BuiltInCategory.OST_TitleBlocks)\
     .WhereElementIsElementType()
@@ -120,8 +114,8 @@ for tb in tb_types:
     display_name = "{} : {}".format(family_name, type_name)
     tb_dict[display_name] = tb
 
-# 3. Consolidated form: sheet prefix/number, titleblock, sheet size, and
-# optional advanced layout overrides.
+# 2. Plain form, used only when the RJA themed dialog cannot be built. It
+# takes a PDF file, not a COMcheck Web project.
 #
 # This pyRevit version's pyrevit.forms has no FlexForm/Label/TextBox/etc.
 # Build the dialog directly on top of forms.WPFWindow with inline XAML.
@@ -240,13 +234,53 @@ class ComcheckPlacementForm(forms.WPFWindow):
         self.Close()
 
 
-form = ComcheckPlacementForm(COMCHECK_FORM_XAML, sorted(tb_dict.keys()))
-form.ShowDialog()
+def show_plain_form():
+    path = forms.pick_file(file_ext='pdf', title='Select Comcheck PDF')
+    if not path:
+        return None
+    form = ComcheckPlacementForm(COMCHECK_FORM_XAML, sorted(tb_dict.keys()))
+    form.ShowDialog()
+    if form.values:
+        form.values['source'] = 'file'
+        form.values['pdf_path'] = path
+    return form.values
 
-if not form.values:
+
+def load_projects(typed_token):
+    """(projects, message) for the dialog. projects is None when there is no
+    list to show, and the message says why."""
+    try:
+        if typed_token is not None:
+            comcheck_web.save_token(typed_token)
+        token = comcheck_web.read_token()
+        if token is None:
+            return None, "Enter your COMcheck access token to see your projects."
+        projects = comcheck_web.list_projects(token)
+    except comcheck_web.TokenError as ex:
+        return None, str(ex)
+    except comcheck_web.ComcheckError as ex:
+        return [], str(ex)
+    if not projects:
+        return [], "This COMcheck account has no projects."
+    return projects, "{} projects, last updated first.".format(len(projects))
+
+
+def stop(message):
+    ui_helpers.rja_alert(TITLE, message, "error")
     script.exit()
 
-values = form.values
+
+# 3. Settings
+values = ui_helpers.show_comcheck_dialog(TITLE, {
+    'titleblocks': sorted(tb_dict.keys()),
+    'sizes': LAYOUT_DEFAULTS,
+    'resolution': DEFAULT_RESOLUTION,
+    'load': load_projects,
+    'filter': comcheck_web.filter_projects,
+    'label': comcheck_web.project_label,
+}, show_plain_form)
+if not values:
+    script.exit()
 
 # Sheet prefix
 sheet_prefix = values.get('sheet_prefix', '')
@@ -296,18 +330,16 @@ defaults = LAYOUT_DEFAULTS[sheet_size]
 
 def _override_float(key):
     raw = values.get(key)
-    if raw:
-        raw = raw.strip()
+    raw = '' if raw is None else str(raw).strip()
     if raw:
         return float(raw)
     return defaults[key]
 
 def _override_int(key, default_value):
     raw = values.get(key)
+    raw = '' if raw is None else str(raw).strip()
     if raw:
-        raw = raw.strip()
-    if raw:
-        return int(raw)
+        return int(float(raw))
     return default_value
 
 sheet_w       = defaults['sheet_w']
@@ -325,18 +357,58 @@ IMAGE_SCALE   = _override_float('image_scale')
 
 PAGES_PER_SHEET = COLS * ROWS
 
-# Page count: use override if provided, otherwise auto-detect
-page_count_override = values.get('page_count')
-if page_count_override:
-    page_count_override = page_count_override.strip()
-if page_count_override:
-    page_count = int(page_count_override)
+existing_sheet_numbers = set(
+    s.SheetNumber for s in
+    FilteredElementCollector(doc).OfClass(ViewSheet)
+)
+
+# 4. The PDF. The first sheet number is checked first, so a number already in
+# use stops the run before a report is made and saved.
+notes = []
+if values['source'] == 'web':
+    if make_sheet_number(0) in existing_sheet_numbers:
+        stop("Sheet {} already exists in this project. Nothing was downloaded "
+             "or placed. Use a different sheet number.".format(
+                 make_sheet_number(0)))
+    from System.Windows.Input import Cursors, Mouse
+    Mouse.OverrideCursor = Cursors.Wait     # the report takes several seconds
+    failed = None
+    try:
+        report = comcheck_web.get_report(
+            comcheck_web.read_token(), values['project']['id'],
+            values['sections'])
+        pdf_path = comcheck_web.save_pdf(
+            report['pdf'], values['save_folder'],
+            'COMcheck - ' + values['project']['name'])
+    except comcheck_web.ComcheckError as ex:
+        failed = str(ex)
+    except Exception as ex:
+        failed = "Unexpected error: {}.".format(type(ex).__name__)
+    finally:
+        Mouse.OverrideCursor = None
+    if failed:
+        stop(failed + "\n\nNothing was placed.")
+    notes.append("PDF saved: {}".format(pdf_path))
+    notes.extend(report['warnings'])
 else:
+    pdf_path = values['pdf_path']
+
+with open(pdf_path, 'rb') as f:
+    pdf_bytes = f.read()
+
+# Page size used to fit each placed image within its grid cell without distortion
+# or overlap into neighboring cells. Falls back to US Letter portrait (COMcheck default).
+PAGE_W, PAGE_H = detect_pdf_page_size(pdf_bytes) or (8.5, 11.0)
+
+# Page count: use override if provided, otherwise auto-detect
+page_count = _override_int('page_count', None)
+if not page_count:
     page_count = detect_pdf_page_count(pdf_bytes)
     if not page_count:
         forms.alert(
             "Could not auto-detect the page count from this PDF.\n"
-            "Please enter a value in the 'Page Count Override' field and rerun.",
+            "Please enter a value in the 'Page Count Override' field and rerun."
+            + "".join("\n\n" + note for note in notes),
             exitscript=True
         )
 
@@ -350,14 +422,10 @@ CELL_H = available_h / ROWS
 SHEET_ORIGIN_X = MARGIN_LEFT
 SHEET_ORIGIN_Y = sheet_h - MARGIN_TOP
 
-# 4. Calculate Sheet Count
+# 5. Calculate Sheet Count
 num_sheets = (page_count + PAGES_PER_SHEET - 1) // PAGES_PER_SHEET
 
 # Check for sheet number collisions before starting the transaction
-existing_sheet_numbers = set(
-    s.SheetNumber for s in
-    FilteredElementCollector(doc).OfClass(ViewSheet)
-)
 proposed_sheet_numbers = [make_sheet_number(idx) for idx in range(num_sheets)]
 conflicts = [n for n in proposed_sheet_numbers if n in existing_sheet_numbers]
 if conflicts:
@@ -365,7 +433,7 @@ if conflicts:
         "The following sheet number(s) already exist in this project:\n{}\n\n"
         "Please rerun with a different Sheet Number and try again.".format(
             ", ".join(conflicts)
-        ),
+        ) + "".join("\n\n" + note for note in notes),
         exitscript=True
     )
 
@@ -382,7 +450,7 @@ place_opts.PlacementPoint = BoxPlacement.TopLeft
 
 img_w, img_h = fit_dimensions(CELL_W * IMAGE_SCALE, CELL_H * IMAGE_SCALE, PAGE_W, PAGE_H)
 
-# 5. Create Sheets and Place Pages
+# 6. Create Sheets and Place Pages
 with revit.Transaction("Place Comcheck PDF Pages"):
     for sheet_idx in range(num_sheets):
 
@@ -420,12 +488,11 @@ with revit.Transaction("Place Comcheck PDF Pages"):
             img_instance.Width = img_w
             img_instance.Height = img_h
 
-forms.alert(
-    "Done! {} sheet(s) created: {} to {}\nSheet size: {}".format(
+ui_helpers.rja_alert(
+    TITLE,
+    "\n\n".join(["{} sheet(s) created: {} to {}, {}, {} pages.".format(
         num_sheets,
         make_sheet_number(0),
         make_sheet_number(num_sheets - 1),
-        sheet_size
-    ),
-    title="Comcheck Importer"
-)
+        sheet_size,
+        page_count)] + notes))

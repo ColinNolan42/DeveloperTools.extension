@@ -58,11 +58,12 @@ BODIES = {
     "start": sizer_dialogs._START_BODY,
     "duct": sizer_dialogs._DUCT_BODY,
     "fan": sizer_dialogs._FAN_BODY,
+    "comcheck": sizer_dialogs._COMCHECK_BODY,
 }
 
 # The start point picker is a choice, not a calculation, so it carries no
 # Calculation basis block.
-NO_BASIS = set(["start", "message"])
+NO_BASIS = set(["start", "message", "comcheck"])
 
 # Every name each dialog function looks up, read from its source so the test
 # cannot drift from the code.
@@ -80,6 +81,7 @@ FUNCTIONS = {
     # names.
     "duct": ["show_size_duct_dialog"],
     "fan": ["show_exhaust_fan_dialog"],
+    "comcheck": ["show_comcheck_dialog"],
 }
 
 

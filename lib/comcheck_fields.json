@@ -1,0 +1,1004 @@
+{
+ "models": {
+  "ActivityUse": {
+   "child": {
+    "interiorLightingSpace": "InteriorLightingSpace"
+   },
+   "default": {},
+   "drop": [
+    "activityType",
+    "areaDescription",
+    "id"
+   ],
+   "number": [
+    "allowedWattage",
+    "ceilingHeight",
+    "floorArea",
+    "internalLoad",
+    "powerDensity",
+    "proposedWattage",
+    "roomCavityRatioThreshold"
+   ],
+   "yes_no": [
+    "isUnfinishedSpace"
+   ]
+  },
+  "AgWall": {
+   "child": {
+    "door": "Door",
+    "thermalBridge": "ThermalBridge",
+    "window": "Window"
+   },
+   "default": {
+    "agWallConstructionDetailsType": "NONE"
+   },
+   "drop": [
+    "adjacentSpaceBuildingType",
+    "id",
+    "wallType"
+   ],
+   "number": [
+    "cavityRValue",
+    "continuousDeratedRValue",
+    "continuousRValue",
+    "effectiveUFactor",
+    "grossArea",
+    "heatCapacity",
+    "propUValue",
+    "thermalBridgeAdjustmentFactor"
+   ],
+   "yes_no": [
+    "nextToUncondSpace"
+   ]
+  },
+  "BgWall": {
+   "child": {
+    "door": "Door",
+    "window": "Window"
+   },
+   "default": {
+    "grossArea": 0.0,
+    "wallHeight": 0.0,
+    "wallHeightBelowGrade": 0.0
+   },
+   "drop": [
+    "adjacentSpaceBuildingType",
+    "id"
+   ],
+   "number": [
+    "cavityRValue",
+    "continuousRValue",
+    "grossArea",
+    "heatCapacity",
+    "propUValue",
+    "wallHeight",
+    "wallHeightBelowGrade"
+   ],
+   "yes_no": []
+  },
+  "ComBuilding": {
+   "child": {
+    "control": "Control",
+    "efficiencyPackages": "EfficiencyPackage",
+    "envelope": "Envelope",
+    "hvac": "HVAC",
+    "lighting": "Lighting",
+    "location": "Location",
+    "project": "Project",
+    "renewable": "Renewable",
+    "requirements": "Requirements",
+    "swhSystem": "ServiceWaterHeatingSystem"
+   },
+   "default": {
+    "conditioningType": "HEATING_AND_COOLING"
+   },
+   "drop": [
+    "bldgUseType",
+    "buildingUseType",
+    "efficiencyPackages",
+    "hvac",
+    "id",
+    "requirements",
+    "swhSystem"
+   ],
+   "number": [
+    "energyCreditPerformanceRating",
+    "feetBldgHeight",
+    "performanceRating",
+    "projectCoreAndShellCredit"
+   ],
+   "yes_no": [
+    "isHistoricBuilding",
+    "isNonresidentialConditioning",
+    "isResidentialConditioning",
+    "isSemiheatedConditioning",
+    "semiheated"
+   ]
+  },
+  "Control": {
+   "child": {},
+   "default": {
+    "complianceMode": "UA"
+   },
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "code",
+    "complianceMode",
+    "id",
+    "version"
+   ],
+   "number": [],
+   "yes_no": []
+  },
+  "Door": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "adjacentSpaceBuildingType",
+    "id"
+   ],
+   "number": [
+    "cavityRValue",
+    "continuousRValue",
+    "grossArea",
+    "preAltPropShgc",
+    "preAltPropUval",
+    "propProjectionFactor",
+    "propShgc",
+    "propUValue",
+    "propVt"
+   ],
+   "yes_no": [
+    "isSiteShading"
+   ]
+  },
+  "EfficiencyPackage": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "actualDaylightAreaWithContinuousDim",
+    "airInfiltration",
+    "airInfiltrationMeasurementType",
+    "bldgUseKey",
+    "coolingEnergyRecoveryRatio",
+    "demandResponseRequired",
+    "demandResponseSignal",
+    "fractionGrossFloorAreaServedByCAV",
+    "fractionGrossFloorAreaServedByGSHP",
+    "fractionTunedAreaOfGrossLightedFloorArea",
+    "grossLightedFloorArea",
+    "gshpFieldSourceCapacityType",
+    "heatingEnergyRecoveryRatio",
+    "id",
+    "installedElectricStorageCapacity",
+    "kitchenSize",
+    "numberShowersWithDrainHeatRecovery",
+    "onSiteRenewableCapacity",
+    "percentageLightingLoadManagement",
+    "percentageWaterPipingWithIncreasedInsulation",
+    "renewableCapacity",
+    "renewableType",
+    "storageRatio",
+    "sumOfFloorsServedByClassAElevators",
+    "sumOfFloorsServedByClassBElevators",
+    "sumOfGuestRoomFloorAreaWithKitchens",
+    "sumOfTotalGuestRoomFloorArea",
+    "totalNumberShowers",
+    "tsprMpf",
+    "tsprProposed",
+    "tsprReference",
+    "tsprTarget",
+    "type",
+    "ventilationShiftIncluded"
+   ],
+   "number": [
+    "actualDaylightAreaWithContinuousDim",
+    "airInfiltration",
+    "coolingEnergyRecoveryRatio",
+    "fractionGrossFloorAreaServedByCAV",
+    "fractionGrossFloorAreaServedByGSHP",
+    "fractionTunedAreaOfGrossLightedFloorArea",
+    "grossLightedFloorArea",
+    "heatingEnergyRecoveryRatio",
+    "installedElectricStorageCapacity",
+    "kitchenSize",
+    "numberShowersWithDrainHeatRecovery",
+    "onSiteRenewableCapacity",
+    "percentageLightingLoadManagement",
+    "percentageWaterPipingWithIncreasedInsulation",
+    "renewableCapacity",
+    "storageRatio",
+    "sumOfFloorsServedByClassAElevators",
+    "sumOfFloorsServedByClassBElevators",
+    "sumOfGuestRoomFloorAreaWithKitchens",
+    "sumOfTotalGuestRoomFloorArea",
+    "totalNumberShowers",
+    "tsprMpf",
+    "tsprProposed",
+    "tsprReference",
+    "tsprTarget"
+   ],
+   "yes_no": [
+    "demandResponseRequired",
+    "demandResponseSignal",
+    "ventilationShiftIncluded"
+   ]
+  },
+  "Envelope": {
+   "child": {
+    "agWall": "AgWall",
+    "bgWall": "BgWall",
+    "door": "Door",
+    "floor": "Floor",
+    "roof": "Roof",
+    "skylight": "Skylight",
+    "window": "Window"
+   },
+   "default": {
+    "applySkylightPctAllowanceForDaylighting": false,
+    "applyWindowPctAllowanceForDaylighting": false,
+    "useOrientDetails": true,
+    "useVltDetails": false
+   },
+   "drop": [
+    "id",
+    "useOrientationDetails"
+   ],
+   "known": [
+    "agWall",
+    "airBarrierComplianceType",
+    "altPctGlazingAreaReplaced",
+    "altPctSkylightAreaReplaced",
+    "applySkylightPctAllowanceForDaylighting",
+    "applyWindowPctAllowanceForDaylighting",
+    "bgWall",
+    "door",
+    "floor",
+    "id",
+    "postAltSkylightRoofPct",
+    "postAltWindowWallPct",
+    "roof",
+    "skylight",
+    "useCoolRoofDetails",
+    "useCoolRoofPerformanceDetails",
+    "useOrientDetails",
+    "useOrientationDetails",
+    "useVltDetails",
+    "window"
+   ],
+   "number": [
+    "altPctGlazingAreaReplaced",
+    "altPctSkylightAreaReplaced",
+    "postAltSkylightRoofPct",
+    "postAltWindowWallPct"
+   ],
+   "yes_no": [
+    "applySkylightPctAllowanceForDaylighting",
+    "applyWindowPctAllowanceForDaylighting",
+    "useCoolRoofPerformanceDetails",
+    "useOrientDetails",
+    "useOrientationDetails",
+    "useVltDetails"
+   ]
+  },
+  "ExteriorLightingSpace": {
+   "child": {
+    "fixture": "Fixture"
+   },
+   "default": {},
+   "drop": [
+    "fixture",
+    "id"
+   ],
+   "number": [
+    "numFixturesAlteredOrAdded",
+    "postAltTotalWattage",
+    "preAltNumberFixtures",
+    "preAltTotalWattage"
+   ],
+   "yes_no": []
+  },
+  "ExteriorUse": {
+   "child": {
+    "exteriorLightingSpace": "ExteriorLightingSpace"
+   },
+   "default": {},
+   "drop": [
+    "areaDescription",
+    "exteriorType",
+    "id",
+    "isTradable"
+   ],
+   "known": [
+    "areaDescription",
+    "exteriorLightingSpace",
+    "exteriorType",
+    "id",
+    "isTradable",
+    "powerDensity",
+    "quantityUnits",
+    "useQuantity"
+   ],
+   "number": [
+    "powerDensity",
+    "useQuantity"
+   ],
+   "yes_no": [
+    "isTradable"
+   ]
+  },
+  "Fan": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "brakeHp",
+    "designBrakeHp",
+    "fanEfficiency",
+    "fanEfficiencyExceptionType",
+    "fanType",
+    "fanVolumeType",
+    "id",
+    "nameplateHp",
+    "volume"
+   ],
+   "number": [
+    "brakeHp",
+    "designBrakeHp",
+    "fanDesignEfficiency",
+    "fanEfficiency",
+    "maxNameplateHp",
+    "nameplateHp",
+    "totalFanEfficiency",
+    "volume"
+   ],
+   "yes_no": []
+  },
+  "FanSystem": {
+   "child": {
+    "fan": "Fan",
+    "pressureDropCredits": "FanSystemPressureDropCredits"
+   },
+   "default": {},
+   "drop": [
+    "complyMethod",
+    "fan",
+    "id",
+    "pressureDropCredits"
+   ],
+   "number": [],
+   "yes_no": [
+    "hasPressureDropCredits"
+   ]
+  },
+  "FanSystemPressureDropCredits": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "cfm",
+    "designCredit",
+    "id",
+    "pressureDropCredit"
+   ],
+   "known": [
+    "cfm",
+    "designCredit",
+    "id",
+    "pressureDropCredit",
+    "recoveryEffectiveness",
+    "type",
+    "verticalDuctLength"
+   ],
+   "number": [
+    "cfm",
+    "designCredit",
+    "pressureDropCredit",
+    "recoveryEffectiveness",
+    "verticalDuctLength"
+   ],
+   "yes_no": []
+  },
+  "Fixture": {
+   "child": {
+    "lightingControl": "LightingControls"
+   },
+   "default": {},
+   "drop": [
+    "id",
+    "lightingType"
+   ],
+   "number": [
+    "advControlsAllowanceAperture",
+    "allowanceFloorArea",
+    "fixtureWattage",
+    "numberOfLamps",
+    "powerAllowance",
+    "quantity",
+    "quantityWithAdvControls",
+    "trackCircuitBreakerAmps",
+    "trackCircuitBreakerVolts",
+    "trackCurrentLimiterWattage",
+    "trackLength",
+    "trackTotalLuminaireWattage",
+    "trackTransformerWattage"
+   ],
+   "yes_no": []
+  },
+  "FixtureSchedule": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id",
+    "lightingId",
+    "lightingType"
+   ],
+   "number": [
+    "fixtureWattage",
+    "trackCircuitBreakerAmps",
+    "trackCircuitBreakerVolts",
+    "trackCurrentLimiterWattage",
+    "trackLength",
+    "trackTotalLuminaireWattage",
+    "trackTransformerWattage"
+   ],
+   "yes_no": []
+  },
+  "Floor": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "adjacentSpaceType",
+    "allowanceType",
+    "altExemptType",
+    "assemblyType",
+    "bldgUseKey",
+    "cavityRValue",
+    "constructionType",
+    "continuousRValue",
+    "depthOfInsulation",
+    "description",
+    "exemptionType",
+    "floorExposedFrameType",
+    "floorType",
+    "grossArea",
+    "hasEdgeInsul",
+    "id",
+    "insulationPosition",
+    "orientation",
+    "propUValue",
+    "slabFullInsulBelowMinRValue"
+   ],
+   "number": [
+    "cavityRValue",
+    "continuousRValue",
+    "depthOfInsulation",
+    "grossArea",
+    "propUValue",
+    "slabFullInsulBelowMinRValue"
+   ],
+   "yes_no": [
+    "hasEdgeInsul"
+   ]
+  },
+  "HVAC": {
+   "child": {
+    "fanSystem": "FanSystem",
+    "hvacPlant": "HVACPlant",
+    "hvacSystem": "HVACSystem"
+   },
+   "default": {},
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "fanSystem",
+    "hvacPlant",
+    "hvacSystem",
+    "id"
+   ],
+   "number": [],
+   "yes_no": []
+  },
+  "HVACPlant": {
+   "child": {
+    "requirementAnswer": "Requirements"
+   },
+   "default": {
+    "requirementAnswer": []
+   },
+   "drop": [
+    "id",
+    "plantType",
+    "quantity"
+   ],
+   "known": [
+    "altExemptType",
+    "boilerDraftType",
+    "boilerFuel",
+    "chiller",
+    "compliancePath",
+    "condenser",
+    "condenserFlowRate",
+    "condenserLeavingTemperature",
+    "coolingPlant",
+    "coolingPlantCapacity",
+    "description",
+    "efficiencyRequirementException",
+    "enteringCondenserWaterTemperature",
+    "evaporatorLeavingTemperature",
+    "heatPumpChillerHeatingSourceConditions",
+    "heatPumpChillerLeavingHeatingWaterTemp",
+    "heatPumpChillerType",
+    "heatPumpSimultaneousCoolingAndHeating",
+    "heatRecovery",
+    "heatRejection",
+    "heatingPlant",
+    "heatingPlantCapacity",
+    "id",
+    "leavingChilledWaterTemperature",
+    "plantType",
+    "propCoolingPlantEfficiency",
+    "propCoolingPlantEfficiencyPartial",
+    "propHeatingPlantEfficiency",
+    "quantity",
+    "requirementAnswer",
+    "systemType",
+    "twoPipeSystem",
+    "waterloopHeatPump"
+   ],
+   "number": [
+    "condenserFlowRate",
+    "condenserLeavingTemperature",
+    "coolingPlantCapacity",
+    "enteringCondenserWaterTemperature",
+    "evaporatorLeavingTemperature",
+    "heatingPlantCapacity",
+    "leavingChilledWaterTemperature",
+    "propCoolingPlantEfficiency",
+    "propCoolingPlantEfficiencyPartial",
+    "propHeatingPlantEfficiency",
+    "quantity"
+   ],
+   "yes_no": [
+    "heatPumpSimultaneousCoolingAndHeating",
+    "heatRecovery",
+    "twoPipeSystem",
+    "waterloopHeatPump"
+   ]
+  },
+  "HVACSystem": {
+   "child": {
+    "requirementAnswer": "Requirements"
+   },
+   "default": {
+    "coolingEquipCapacity": 0.0,
+    "coolingEquipment": "UNKNOWN_COOLING_EQUIPMENT",
+    "descriptionCoolEquip": "Cooling Equip",
+    "descriptionHeatEquip": "Heating Equip",
+    "distribution": "UNKNOWN_DISTRIBUTION",
+    "economizer": "UNKNOWN_ECONOMIZER",
+    "economizerException": "UNKNOWN_ECONOMIZER_EXCEPTION",
+    "electricReheat": false,
+    "fanControl": "UNKNOWN_FAN_CONTROL",
+    "fanPoweredVav": false,
+    "requirementAnswer": []
+   },
+   "drop": [
+    "heatPump",
+    "heatingEquipment",
+    "id",
+    "zone"
+   ],
+   "number": [
+    "coolingEquipCapacity",
+    "heatingEquipCapacity",
+    "propCoolingEquipEfficiency",
+    "propCoolingEquipEfficiencyPartial",
+    "propHeatingEquipEfficiency",
+    "quantity",
+    "quantityCoolEquip",
+    "quantityHeatEquip",
+    "returnFanHp",
+    "supplyFanHp",
+    "supplyStaticPressure",
+    "totalFanHp"
+   ],
+   "yes_no": [
+    "constVolMixingBox",
+    "electricReheat",
+    "fanPoweredVav",
+    "hydronicReheat",
+    "isHeatingSysWeatherized",
+    "perimeterSystem",
+    "reheatRecoolCoil",
+    "steamReheat",
+    "varAirBox",
+    "varAirVolMixingBox"
+   ]
+  },
+  "InteriorLightingSpace": {
+   "child": {
+    "fixture": "Fixture"
+   },
+   "default": {},
+   "drop": [
+    "fixture",
+    "id"
+   ],
+   "number": [
+    "allowanceFloorArea",
+    "decorativeArea",
+    "numFixturesAlteredOrAdded",
+    "postAltTotalWattage",
+    "preAltNumberFixtures",
+    "preAltTotalWattage",
+    "primaryDaylight",
+    "rcrFloorToWorkplaneHeight",
+    "rcrPerimeter",
+    "rcrWorkplaneToLuminaireHeight",
+    "roofMonitorToplight",
+    "secondaryDaylight",
+    "skylightToplight"
+   ],
+   "yes_no": []
+  },
+  "Lighting": {
+   "child": {
+    "exteriorUse": "ExteriorUse",
+    "fixtureSchedule": "FixtureSchedule",
+    "wholeBldgUse": "WholeBldgUse"
+   },
+   "default": {},
+   "drop": [
+    "fixtureSchedule",
+    "id"
+   ],
+   "number": [],
+   "yes_no": []
+  },
+  "LightingControls": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id",
+    "type"
+   ],
+   "known": [
+    "id",
+    "type"
+   ],
+   "number": [],
+   "yes_no": []
+  },
+  "Location": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "city",
+    "climateZone",
+    "county",
+    "epwFilename",
+    "id",
+    "state"
+   ],
+   "number": [
+    "climateZone"
+   ],
+   "yes_no": []
+  },
+  "OffsiteRenewableProcurement": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "description",
+    "id",
+    "offsiteRenewableEnergy",
+    "offsiteRenewableProcurementType"
+   ],
+   "number": [
+    "offsiteRenewableEnergy"
+   ],
+   "yes_no": []
+  },
+  "Project": {
+   "child": {},
+   "default": {
+    "projectTitle": "New Project"
+   },
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "developerAddress",
+    "developerAddress2",
+    "developerCity",
+    "developerCompany",
+    "developerEmail",
+    "developerFirstName",
+    "developerLastName",
+    "developerPhone",
+    "developerState",
+    "developerZipCode",
+    "id",
+    "notes",
+    "ownerAddress",
+    "ownerAddress2",
+    "ownerCity",
+    "ownerCompany",
+    "ownerEmail",
+    "ownerFirstName",
+    "ownerLastName",
+    "ownerPhone",
+    "ownerState",
+    "ownerZipCode",
+    "projectAddress",
+    "projectAddress2",
+    "projectCity",
+    "projectComplete",
+    "projectLotNumber",
+    "projectPermitDate",
+    "projectPermitNumber",
+    "projectState",
+    "projectTaxMap",
+    "projectTitle",
+    "projectZipCode"
+   ],
+   "number": [],
+   "yes_no": [
+    "projectComplete"
+   ]
+  },
+  "Renewable": {
+   "child": {
+    "offsiteRenewableProcurement": "OffsiteRenewableProcurement",
+    "renewableSystem": "RenewableSystem"
+   },
+   "default": {},
+   "drop": [
+    "id",
+    "offsiteRenewableProcurement"
+   ],
+   "known": [
+    "id",
+    "largestThreeFloorArea",
+    "numberOfFloors",
+    "offsiteRenewableProcurement",
+    "proposedCapacity",
+    "proposedOffsiteRenewableEnergy",
+    "renewableException",
+    "renewableSystem",
+    "requiredCapacity",
+    "requiredOffsiteRenewableEnergy",
+    "roofAreaForRenewable"
+   ],
+   "number": [
+    "largestThreeFloorArea",
+    "numberOfFloors",
+    "proposedCapacity",
+    "proposedOffsiteRenewableEnergy",
+    "requiredCapacity",
+    "requiredOffsiteRenewableEnergy",
+    "roofAreaForRenewable"
+   ],
+   "yes_no": []
+  },
+  "RenewableSystem": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "description",
+    "id",
+    "renewableSystemCapacity",
+    "renewableSystemCapacityUnit",
+    "renewableSystemType"
+   ],
+   "number": [
+    "renewableSystemCapacity"
+   ],
+   "yes_no": []
+  },
+  "Requirements": {
+   "child": {},
+   "default": {
+    "category": "",
+    "requirementName": ""
+   },
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "category",
+    "exceptionName",
+    "id",
+    "locationOnPlans",
+    "requirementName",
+    "status"
+   ],
+   "number": [],
+   "yes_no": []
+  },
+  "Roof": {
+   "child": {
+    "skylight": "Skylight"
+   },
+   "default": {},
+   "drop": [
+    "adjacentSpaceBuildingType",
+    "id"
+   ],
+   "number": [
+    "cavityRValue",
+    "continuousRValue",
+    "grossArea",
+    "propUValue",
+    "purlinSpacing",
+    "solarReflectance",
+    "solarReflectanceIndex",
+    "thermalEmittance"
+   ],
+   "yes_no": []
+  },
+  "ServiceWaterHeatingSystem": {
+   "child": {
+    "requirementAnswer": "Requirements"
+   },
+   "default": {
+    "requirementAnswer": []
+   },
+   "drop": [
+    "id",
+    "inputRating",
+    "propSwhEquipEfficiency",
+    "quantity",
+    "storageCapacity",
+    "swhSystemSubType",
+    "swhSystemType",
+    "systemType"
+   ],
+   "known": [
+    "altExemptType",
+    "circulationPump",
+    "combinedSystem",
+    "description",
+    "efficiencyRequirementException",
+    "fuelType",
+    "heatPumpPoolHeater",
+    "heatTraceTapeInstalled",
+    "id",
+    "inputRating",
+    "listPosition",
+    "poolSystem",
+    "propSwhEquipEfficiency",
+    "quantity",
+    "requirementAnswer",
+    "storageCapacity",
+    "swhSystemDrawPatternType",
+    "swhSystemSubType",
+    "swhSystemType",
+    "systemType"
+   ],
+   "number": [
+    "inputRating",
+    "listPosition",
+    "propSwhEquipEfficiency",
+    "quantity",
+    "storageCapacity"
+   ],
+   "yes_no": [
+    "circulationPump",
+    "combinedSystem",
+    "heatPumpPoolHeater",
+    "heatTraceTapeInstalled",
+    "poolSystem"
+   ]
+  },
+  "Skylight": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "adjacentSpaceBuildingType",
+    "id"
+   ],
+   "number": [
+    "cavityRValue",
+    "continuousRValue",
+    "grossArea",
+    "preAltPropShgc",
+    "preAltPropUval",
+    "propProjectionFactor",
+    "propShgc",
+    "propUValue",
+    "propVt"
+   ],
+   "yes_no": [
+    "isSiteShading"
+   ]
+  },
+  "ThermalBridge": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "id"
+   ],
+   "known": [
+    "chiFactor",
+    "id",
+    "numberOfPoints",
+    "psiFactor",
+    "thermalBridgeCategory",
+    "thermalBridgeComplianceType",
+    "thermalBridgeLength",
+    "thermalBridgeType"
+   ],
+   "number": [
+    "chiFactor",
+    "numberOfPoints",
+    "psiFactor",
+    "thermalBridgeLength"
+   ],
+   "yes_no": []
+  },
+  "WholeBldgUse": {
+   "child": {
+    "activityUse": "ActivityUse",
+    "interiorLightingSpace": "InteriorLightingSpace"
+   },
+   "default": {},
+   "drop": [
+    "areaDescription",
+    "id"
+   ],
+   "number": [
+    "allowedWattage",
+    "ceilingHeight",
+    "floorArea",
+    "internalLoad",
+    "powerDensity",
+    "proposedWattage"
+   ],
+   "yes_no": [
+    "isTenantSpace"
+   ]
+  },
+  "Window": {
+   "child": {},
+   "default": {},
+   "drop": [
+    "adjacentSpaceBuildingType",
+    "id"
+   ],
+   "number": [
+    "cavityRValue",
+    "continuousRValue",
+    "feetAg",
+    "grossArea",
+    "preAltPropShgc",
+    "preAltPropUval",
+    "propProjectionFactor",
+    "propShgc",
+    "propUValue",
+    "propVt"
+   ],
+   "yes_no": [
+    "isSiteShading"
+   ]
+  }
+ },
+ "source": "pnnl/comcheckweb-api-python comCheck.schema.json, version 0.0.2. BSD 2-Clause, Copyright Battelle Memorial Institute 2026, see comcheck_fields.LICENSE.txt."
+}

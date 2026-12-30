@@ -563,6 +563,16 @@ def show_gas_sizer_dialog(title):
         _legacy)
 
 
+def show_comcheck_dialog(title, data, legacy):
+    """PlaceComcheck settings (RJA themed), see sizer_dialogs for `data`.
+    legacy: the button's own plain form, which takes a PDF file only."""
+    import sizer_dialogs
+    return sizer_dialogs.themed_or(
+        lambda use_theme: sizer_dialogs.show_comcheck_dialog(
+            title, data, use_theme),
+        legacy)
+
+
 def rja_alert(title, text, kind="info", yes_no=False):
     """Themed in-run message in place of forms.alert (Plan B). kind: info,
     warn or error. OK only returns True; yes_no returns True or False.

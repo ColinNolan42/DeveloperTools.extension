@@ -1455,3 +1455,269 @@ def show_message(title, text, kind="info", yes_no=False, heading=None,
 
     return _run(win, [], collect)
 
+
+# ---------------------------------------------------------------------------
+# PlaceComcheck
+# ---------------------------------------------------------------------------
+
+def _labelled(label, control, top=0):
+    return ('<Grid Margin="0,%d,0,6"><Grid.ColumnDefinitions>'
+            '<ColumnDefinition Width="130"/><ColumnDefinition Width="*"/>'
+            '</Grid.ColumnDefinitions>'
+            '<TextBlock Text="%s" VerticalAlignment="Center"/>%s</Grid>'
+            % (top, _q(label), control))
+
+
+def _browse_row(label, box, button, top=0):
+    return _labelled(label, (
+        '<DockPanel Grid.Column="1"><Button x:Name="%s" DockPanel.Dock="Right"'
+        ' Content="Browse..." Margin="8,0,0,0"'
+        ' Style="{DynamicResource RjaSecondaryButton}"/>'
+        '<TextBox x:Name="%s"/></DockPanel>' % (button, box)), top)
+
+
+# (key, label) of the layout overrides, in the order shown.
+COMCHECK_LAYOUT = [
+    ('margin_left', 'Margin left (ft)'), ('margin_top', 'Margin top (ft)'),
+    ('margin_right', 'Margin right (ft)'),
+    ('margin_bottom', 'Margin bottom (ft)'),
+    ('gap_col', 'Column gap (ft)'), ('gap_row', 'Row gap (ft)'),
+    ('cols', 'Columns'), ('rows', 'Rows'),
+    ('image_scale', 'Image scale'), ('resolution', 'Resolution (DPI)'),
+]
+
+_COMCHECK_BODY = (
+    _section('COMcheck report', 10) +
+    '<RadioButton x:Name="rb_web" GroupName="cc_source" IsChecked="True"'
+    ' Content="Project on COMcheck Web"/>'
+    '<Border x:Name="pnl_web" Style="{DynamicResource RjaGroupBorder}"'
+    ' Margin="20,6,0,8"><StackPanel>' +
+    _labelled('Search', '<TextBox x:Name="tb_search" Grid.Column="1"/>') +
+    '<ListBox x:Name="lst_projects" Height="150" SelectionMode="Single"'
+    ' ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>'
+    '<DockPanel Margin="0,4,0,0">'
+    '<Button x:Name="btn_token" DockPanel.Dock="Right"'
+    ' Content="Access token..." Style="{DynamicResource RjaSecondaryButton}"/>'
+    '<TextBlock x:Name="tb_status" Style="{DynamicResource RjaHint}"'
+    ' FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"/>'
+    '</DockPanel>'
+    '<StackPanel x:Name="pnl_token" Visibility="Collapsed" Margin="0,8,0,0">'
+    '<DockPanel><Button x:Name="btn_save_token" DockPanel.Dock="Right"'
+    ' Content="Save token" Margin="8,0,0,0"'
+    ' Style="{DynamicResource RjaSecondaryButton}"/>'
+    '<PasswordBox x:Name="pb_token" MinHeight="24"'
+    ' VerticalContentAlignment="Center"/></DockPanel>' +
+    _hint('Generate one on COMcheck Web: your username, Settings, Developer '
+          'Setting. It is saved encrypted for your Windows login only.') +
+    '</StackPanel>'
+    '<TextBlock Text="Sections to include" FontWeight="SemiBold"'
+    ' Margin="0,10,0,2"/>'
+    '<WrapPanel>'
+    '<CheckBox x:Name="cb_envelope" Content="Envelope" IsChecked="True"'
+    ' Margin="0,3,16,3"/>'
+    '<CheckBox x:Name="cb_intlighting" Content="Interior Lighting"'
+    ' IsChecked="True" Margin="0,3,16,3"/>'
+    '<CheckBox x:Name="cb_extlighting" Content="Exterior Lighting"'
+    ' IsChecked="True" Margin="0,3,16,3"/>'
+    '<CheckBox x:Name="cb_mechanical" Content="Mechanical" IsChecked="True"'
+    ' Margin="0,3,0,3"/></WrapPanel>' +
+    _browse_row('Save the PDF in', 'tb_folder', 'btn_folder', 8) +
+    _hint('Mark a report as the final submission on COMcheck Web. This tool '
+          'only reads the project.', '0,0,0,0') +
+    '</StackPanel></Border>'
+    '<RadioButton x:Name="rb_file" GroupName="cc_source"'
+    ' Content="PDF file already downloaded"/>'
+    '<Border x:Name="pnl_file" Style="{DynamicResource RjaGroupBorder}"'
+    ' Margin="20,6,0,0" Visibility="Collapsed">' +
+    _browse_row('PDF file', 'tb_pdf', 'btn_pdf') + '</Border>' +
+
+    _section('Sheets') +
+    _labelled('Sheet prefix', '<TextBox x:Name="tb_prefix" Grid.Column="1"'
+              ' Text="M" Width="90" HorizontalAlignment="Left"/>') +
+    _labelled('First sheet number', '<TextBox x:Name="tb_number"'
+              ' Grid.Column="1" Text="005" Width="90"'
+              ' HorizontalAlignment="Left"'
+              ' ToolTip="For example 04, 0.4 or 005. The last number goes up'
+              ' by one for each sheet."/>') +
+    _labelled('Title block', '<ComboBox x:Name="cb_titleblock"'
+              ' Grid.Column="1"/>') +
+    _labelled('Sheet size', '<ComboBox x:Name="cb_size" Grid.Column="1"'
+              ' Width="90" HorizontalAlignment="Left"/>') +
+    '<Expander x:Name="exp_layout" Header="Advanced layout"'
+    ' Margin="0,8,0,0"><UniformGrid Columns="2" Margin="12,6,0,0">' +
+    ''.join('<Grid Margin="0,0,12,6"><Grid.ColumnDefinitions>'
+            '<ColumnDefinition Width="*"/><ColumnDefinition Width="64"/>'
+            '</Grid.ColumnDefinitions>'
+            '<TextBlock Text="%s" VerticalAlignment="Center"/>'
+            '<TextBox x:Name="tb_%s" Grid.Column="1"/></Grid>' % (label, key)
+            for key, label in COMCHECK_LAYOUT + [
+                ('page_count', 'Page count (blank = read it)')]) +
+    '</UniformGrid></Expander>'
+)
+
+
+def show_comcheck_dialog(title, data, use_theme=True):
+    """Themed PlaceComcheck settings. Returns a dict or None.
+
+    data: titleblocks [name], sizes {name: layout defaults}, resolution,
+          load(token or None) -> (projects, message), where a token given is
+          saved first and projects is None when there is no list to show,
+          filter(projects, text), label(project).
+    """
+    import os
+    import re
+    from pyrevit import forms
+    from System.Windows import Visibility
+    from System.Windows.Controls import ListBoxItem
+
+    win = _build_window(title, 'Place COMcheck',
+                        'Puts the COMcheck report on new sheets.',
+                        _COMCHECK_BODY, use_theme, width=600)
+    rb_web = _named(win, 'rb_web')
+    rb_file = _named(win, 'rb_file')
+    tb_search = _named(win, 'tb_search')
+    lst = _named(win, 'lst_projects')
+    pnl_token = _named(win, 'pnl_token')
+    pb_token = _named(win, 'pb_token')
+    tb_status = _named(win, 'tb_status')
+    tb_folder = _named(win, 'tb_folder')
+    tb_pdf = _named(win, 'tb_pdf')
+    tb_prefix = _named(win, 'tb_prefix')
+    tb_number = _named(win, 'tb_number')
+    cb_titleblock = _named(win, 'cb_titleblock')
+    cb_size = _named(win, 'cb_size')
+    tb_page_count = _named(win, 'tb_page_count')
+    checks = [('envelope', _named(win, 'cb_envelope')),
+              ('intlighting', _named(win, 'cb_intlighting')),
+              ('extlighting', _named(win, 'cb_extlighting')),
+              ('mechanical', _named(win, 'cb_mechanical'))]
+    layout = [(key, label, _named(win, 'tb_' + key))
+              for key, label in COMCHECK_LAYOUT]
+    _named(win, 'btn_ok').Content = 'Place Sheets'
+
+    state = {'projects': [], 'shown': []}
+
+    def show_if(panel, on):
+        panel.Visibility = Visibility.Visible if on else Visibility.Collapsed
+
+    def fill_list():
+        state['shown'] = data['filter'](state['projects'], tb_search.Text)
+        lst.Items.Clear()
+        for project in state['shown']:
+            # An item each: equal strings would share one selection.
+            item = ListBoxItem()
+            item.Content = data['label'](project)
+            lst.Items.Add(item)
+        if len(state['shown']) == 1:
+            lst.SelectedIndex = 0
+
+    def load(token=None):
+        projects, message = data['load'](token)
+        state['projects'] = projects or []
+        fill_list()
+        tb_status.Text = message
+        show_if(pnl_token, projects is None)
+
+    def guarded(action):
+        # A handler fault would escape into ShowDialog and close the tool.
+        def handler(sender, args):
+            try:
+                action()
+            except Exception as ex:
+                tb_status.Text = 'Unexpected error: ' + str(ex)
+        return handler
+
+    def on_source():
+        show_if(_named(win, 'pnl_web'), bool(rb_web.IsChecked))
+        show_if(_named(win, 'pnl_file'), bool(rb_file.IsChecked))
+
+    def on_token():
+        show_if(pnl_token, pnl_token.Visibility != Visibility.Visible)
+
+    def on_save_token():
+        typed = pb_token.Password
+        pb_token.Clear()
+        load(typed)
+
+    def on_folder():
+        picked = forms.pick_folder(title='Save the COMcheck PDF in')
+        if picked:
+            tb_folder.Text = picked
+
+    def on_pdf():
+        picked = forms.pick_file(file_ext='pdf', title='Select COMcheck PDF')
+        if picked:
+            tb_pdf.Text = picked
+
+    def on_size():
+        defaults = data['sizes'][cb_size.SelectedItem]
+        for key, _label, box in layout:
+            box.Text = str(defaults.get(key, data['resolution']))
+
+    rb_web.Checked += guarded(on_source)
+    rb_file.Checked += guarded(on_source)
+    tb_search.TextChanged += guarded(fill_list)
+    _named(win, 'btn_token').Click += guarded(on_token)
+    _named(win, 'btn_save_token').Click += guarded(on_save_token)
+    _named(win, 'btn_folder').Click += guarded(on_folder)
+    _named(win, 'btn_pdf').Click += guarded(on_pdf)
+    cb_size.SelectionChanged += guarded(on_size)
+
+    for name in data['titleblocks']:
+        cb_titleblock.Items.Add(name)
+    cb_titleblock.SelectedIndex = 0
+    for name in sorted(data['sizes']):
+        cb_size.Items.Add(name)
+    cb_size.SelectedIndex = 0
+    # After the window is up, so a slow connection never hides the dialog.
+    tb_status.Text = 'Loading your COMcheck projects...'
+    win.ContentRendered += guarded(load)
+
+    def collect(errors):
+        web = bool(rb_web.IsChecked)
+        out = {'source': 'web' if web else 'file', 'project': None,
+               'sections': [key for key, box in checks if box.IsChecked],
+               'save_folder': tb_folder.Text.strip().strip('"'),
+               'pdf_path': tb_pdf.Text.strip().strip('"'),
+               'sheet_prefix': tb_prefix.Text.strip().upper(),
+               'sheet_number': tb_number.Text.strip(),
+               'titleblock': cb_titleblock.SelectedItem,
+               'sheet_size': cb_size.SelectedItem}
+        if web:
+            if lst.SelectedIndex < 0:
+                errors.append((None, 'Pick a COMcheck project, or use a PDF '
+                                     'file.'))
+            else:
+                out['project'] = state['shown'][lst.SelectedIndex]
+            if not out['sections']:
+                errors.append((None, 'Tick at least one report section.'))
+            if not os.path.isdir(out['save_folder']):
+                errors.append((tb_folder, 'Pick the folder to save the PDF '
+                                          'in.'))
+        elif not os.path.isfile(out['pdf_path']):
+            errors.append((tb_pdf, 'Pick the COMcheck PDF.'))
+        if not out['sheet_prefix']:
+            errors.append((tb_prefix, 'Enter a sheet prefix.'))
+        if not re.search(r'\d$', out['sheet_number']):
+            errors.append((tb_number, 'The sheet number shall end in a '
+                                      'number, like 04, 0.4 or 005.'))
+        before = len(errors)
+        for key, label, box in layout:
+            if not box.Text.strip():
+                out[key] = None     # the default for the sheet size
+                continue
+            whole = key in ('cols', 'rows', 'resolution')
+            value = _number(box, label, errors,
+                            'pos' if whole or key == 'image_scale' else 'any')
+            if value is not None and whole and value != int(value):
+                errors.append((box, label + ' shall be a whole number.'))
+            out[key] = value
+        out['page_count'] = None
+        if tb_page_count.Text.strip():
+            out['page_count'] = _number(tb_page_count, 'Page count', errors)
+        if len(errors) > before:
+            _named(win, 'exp_layout').IsExpanded = True
+        return out
+
+    return _run(win, [tb_folder, tb_pdf, tb_prefix, tb_number, tb_page_count]
+                + [box for _key, _label, box in layout], collect)
