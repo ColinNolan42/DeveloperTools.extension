@@ -1,13 +1,13 @@
 # encoding: utf-8
 # COMCHECK PDF PLACER - pyRevit Script
 # Place COMcheck PDF pages on Revit sheets in a 4x2 grid. The PDF comes from
-# COMcheck Web (lib/comcheck_web.py) or from a file already downloaded. An
+# COMcheck Web (lib/comcheck_web.py) and is kept in the project's Energy
+# Compliance folder (lib/comcheck_files.py), or is a file already there. An
 # update swaps the pages already on sheets (lib/comcheck_sheets.py).
 
+import datetime
 import os
 import re
-import shutil
-import tempfile
 import clr
 clr.AddReference('RevitAPI')
 clr.AddReference('RevitAPIUI')
@@ -18,6 +18,7 @@ from pyrevit import forms, revit, script
 import System
 from System import Array
 
+import comcheck_files
 import comcheck_sheets
 import comcheck_web
 import revit_helpers
@@ -270,17 +271,6 @@ def load_projects(typed_token):
     return projects, "{} projects, last updated first.".format(len(projects))
 
 
-temp_folder = None
-
-
-def clear_temp():
-    if temp_folder:
-        shutil.rmtree(temp_folder, ignore_errors=True)
-        if os.path.isdir(temp_folder):
-            notes.append("The temporary PDF could not be deleted: {}".format(
-                temp_folder))
-
-
 def stop(message):
     ui_helpers.rja_alert(TITLE, message, "error")
     script.exit()
@@ -320,6 +310,33 @@ def view_of(found, number):
     return [row['view'] for row in found['rows'] if row['sheet'] == number][0]
 
 
+def last_used():
+    """(sheet prefix, sections) of this user's last run, so electrical opens
+    on E sheets and lighting."""
+    try:
+        config = script.get_config(CONFIG)
+        return (config.get_option('prefix', 'M'),
+                list(config.get_option('sections', ALL_SECTIONS)))
+    except Exception:
+        return 'M', ALL_SECTIONS
+
+
+def remember(prefix, sections):
+    try:
+        config = script.get_config(CONFIG)
+        config.prefix, config.sections = prefix, sections
+        script.save_config()
+    except Exception as ex:
+        notes.append("Your sheet prefix and sections could not be remembered "
+                     "for next time ({}).".format(type(ex).__name__))
+
+
+CONFIG = 'rja_comcheck'
+ALL_SECTIONS = [key for key, _label in comcheck_web.SECTIONS]
+notes = []
+last_prefix, last_sections = last_used()
+
+
 # 3. Settings
 values = ui_helpers.show_comcheck_dialog(TITLE, {
     'titleblocks': sorted(tb_dict.keys()),
@@ -330,9 +347,17 @@ values = ui_helpers.show_comcheck_dialog(TITLE, {
     'label': comcheck_web.project_label,
     'sets': [{'label': comcheck_sheets.set_label(found),
               'size': sheet_size_of(view_of(found, found['sheets'][0])),
-              'sections': comcheck_sheets.read_report_name(found['path'])[1]}
+              'sections': comcheck_files.read_report_name(found['path'])[1],
+              'folder': comcheck_files.folder_of(found['path'])}
              for found in placed_sets],
-    'match': lambda projects, index: comcheck_sheets.match_project(
+    'first_set': comcheck_sheets.default_set(placed_sets, last_prefix),
+    'prefix': last_prefix,
+    'sections': last_sections,
+    'folder_fault': comcheck_files.folder_fault,
+    'wrong_set': lambda index, sections, pdf: comcheck_files.wrong_set(
+        placed_sets[index]['path'], placed_sets[index]['sheets'][0],
+        sections or comcheck_files.read_report_name(pdf)[1]),
+    'match': lambda projects, index: comcheck_files.match_project(
         projects, placed_sets[index]['path']),
 }, show_plain_form)
 if not values:
@@ -349,10 +374,6 @@ else:
                     + values['sheet_number'].strip())
     if comcheck_sheets.next_number(first_number) is None:
         stop("The sheet number shall end in a number, like 04, 0.4 or 005.")
-
-
-def make_sheet_number(idx):
-    return comcheck_sheets.next_number(first_number, idx)
 
 # Sheet name always defaults to COMCHECK
 sheet_name = "COMCHECK"
@@ -407,19 +428,21 @@ IMAGE_SCALE   = _override_float('image_scale')
 
 PAGES_PER_SHEET = COLS * ROWS
 
-existing_sheet_numbers = set(
-    s.SheetNumber for s in
-    FilteredElementCollector(doc).OfClass(ViewSheet)
-)
+all_sheets = dict((s.SheetNumber, s) for s in
+                  FilteredElementCollector(doc).OfClass(ViewSheet)
+                  if not s.IsPlaceholder)
+used_numbers = [s.SheetNumber for s in
+                FilteredElementCollector(doc).OfClass(ViewSheet)]
 
 # 4. The PDF. The first sheet number is checked first, so a number already in
-# use stops the run before a report is made and saved.
-notes = []
+# use stops the run before a report is made. Nothing is saved until the plan
+# below is known to work.
+report = None
 if values['source'] == 'web':
-    if not updating and make_sheet_number(0) in existing_sheet_numbers:
+    if not updating and first_number.upper() in [n.upper()
+                                                 for n in used_numbers]:
         stop("Sheet {} already exists in this project. Nothing was downloaded "
-             "or placed. Use a different sheet number.".format(
-                 make_sheet_number(0)))
+             "or placed. Use a different sheet number.".format(first_number))
     from System.Windows.Input import Cursors, Mouse
     Mouse.OverrideCursor = Cursors.Wait     # the report takes several seconds
     failed = None
@@ -427,19 +450,7 @@ if values['source'] == 'web':
         report = comcheck_web.get_report(
             comcheck_web.read_token(), values['project']['id'],
             values['sections'])
-        file_name = comcheck_sheets.report_name(values['project']['name'],
-                                                values['sections'])
-        if values['save_folder']:
-            pdf_path = comcheck_web.save_pdf(report['pdf'],
-                                             values['save_folder'], file_name)
-            notes.append("PDF saved: {}".format(pdf_path))
-        else:
-            # Revit reads the pages from a file. The pages are imported, not
-            # linked, so the file can go once they are placed.
-            temp_folder = tempfile.mkdtemp()
-            pdf_path = comcheck_web.save_pdf(report['pdf'], temp_folder,
-                                             file_name)
-            notes.append("No PDF copy was kept.")
+        pdf_text = report['pdf'].decode('latin-1')
     except comcheck_web.ComcheckError as ex:
         failed = str(ex)
     except Exception as ex:
@@ -447,25 +458,22 @@ if values['source'] == 'web':
     finally:
         Mouse.OverrideCursor = None
     if failed:
-        clear_temp()
         stop("\n\n".join([failed, "Nothing was placed."] + notes))
     notes.extend(report['warnings'])
 else:
     pdf_path = values['pdf_path']
-
-with open(pdf_path, 'rb') as f:
-    pdf_bytes = f.read()
+    with open(pdf_path, 'rb') as f:
+        pdf_text = f.read().decode('latin-1')
 
 # Page size used to fit each placed image within its grid cell without distortion
 # or overlap into neighboring cells. Falls back to US Letter portrait (COMcheck default).
-PAGE_W, PAGE_H = detect_pdf_page_size(pdf_bytes) or (8.5, 11.0)
+PAGE_W, PAGE_H = detect_pdf_page_size(pdf_text) or (8.5, 11.0)
 
 # Page count: use override if provided, otherwise auto-detect
 page_count = _override_int('page_count', None)
 if not page_count:
-    page_count = detect_pdf_page_count(pdf_bytes)
+    page_count = detect_pdf_page_count(pdf_text)
     if not page_count:
-        clear_temp()
         stop("\n\n".join(["The page count could not be read from this PDF. "
                           "Enter it under Advanced layout and run again."]
                          + notes))
@@ -510,23 +518,33 @@ if updating:
 plan = comcheck_sheets.plan_update(updating or comcheck_sheets.NO_SET,
                                    page_count, PAGES_PER_SHEET, others)
 
-# Check for sheet number collisions before starting the transaction
-new_numbers = [make_sheet_number(idx) if first_number else None
-               for idx in range(plan['new_sheets'])]
-conflicts = [n for n in new_numbers if n in existing_sheet_numbers]
+# New sheets take the next numbers not in use
+new_numbers = comcheck_sheets.free_numbers(
+    first_number, plan['new_sheets'], used_numbers) if plan['new_sheets'] \
+    else []
 problem = None
-if conflicts:
-    problem = "Sheet {} already exists in this project.".format(
-        ", ".join(conflicts))
-elif None in new_numbers:
+if new_numbers is None:
     problem = ("The report needs another sheet, and {} does not end in a "
                "number to count up from.".format(updating['sheets'][-1]))
 elif new_numbers and tb_id is None:
     problem = ("The report needs another sheet, and {} has no title block to "
                "copy.".format(updating['sheets'][-1]))
+elif not updating and new_numbers[0] != first_number:
+    problem = "Sheet {} already exists in this project.".format(first_number)
 if problem:
-    clear_temp()
-    stop("\n\n".join([problem + " Nothing was placed or changed."] + notes))
+    stop("\n\n".join([problem + " Nothing was saved, placed or changed."]
+                     + notes))
+
+saved = None
+if report:
+    try:
+        saved = comcheck_files.save_report(
+            report['pdf'], values['save_folder'], comcheck_files.report_name(
+                datetime.date.today().isoformat(), values['project']['name'],
+                values['sections']))
+    except comcheck_web.ComcheckError as ex:
+        stop("\n\n".join([str(ex), "Nothing was placed or changed."] + notes))
+    pdf_path = saved['path']
 
 
 def image_options(page):
@@ -580,18 +598,27 @@ def add_page(page, sheet, slot):
     size_image(image, CELL_W * IMAGE_SCALE, CELL_H * IMAGE_SCALE)
 
 
+unfiled = []    # new sheets with nothing to say which browser folder is theirs
+
+
 def add_sheet(number):
+    """A sheet filed in the browser like the last one of the set, or like its
+    neighbor, so electrical sheets land with electrical."""
+    if updating:
+        source = view_of(updating, updating['sheets'][-1])
+    else:
+        source = all_sheets.get(comcheck_sheets.neighbor(all_sheets, number))
     sheet = ViewSheet.Create(doc, tb_id)
     sheet.SheetNumber = number
+    sheet.Name = source.Name if updating else sheet_name
     comments = sheet.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
-    if not updating:
-        sheet.Name = sheet_name
-        if comments:
-            comments.Set("MECHANICAL")
+    if source is None:
+        folder = comcheck_sheets.discipline(number)
+        if comments and folder:
+            comments.Set(folder)
+        else:
+            unfiled.append(number)
         return sheet
-    # On an update, like the last sheet of the set, browser folder included.
-    source = view_of(updating, updating['sheets'][-1])
-    sheet.Name = source.Name
     old = source.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
     if comments and old:
         comments.Set(old.AsString() or "")
@@ -628,11 +655,31 @@ try:
         write_pages)
 finally:
     Mouse.OverrideCursor = None
-clear_temp()
 if error is not None:
+    left = comcheck_files.undo_save(saved) if saved else None
+    if left:
+        notes.append(left)
     stop("\n\n".join(["Revit could not {} the pages, so nothing was changed: "
                       "{}".format("update" if updating else "place", error)]
                      + notes))
+
+if unfiled:
+    notes.append("There is no sheet like {} to copy the browser folder from. "
+                 "File it in the Project Browser by hand.".format(
+                     ", ".join(unfiled)))
+if saved:
+    notes.append("PDF saved: {}".format(saved['path']))
+    # A whole report can also be on another discipline's sheets: keep it then.
+    if updating and not any(
+            found is not updating
+            and found['path'].lower() == updating['path'].lower()
+            for found in placed_sets):
+        replaced = comcheck_files.remove_old(saved, updating['path'])
+        if replaced:
+            notes.append(replaced)
+if not updating:
+    remember(values['sheet_prefix'].strip().upper(),
+             values.get('sections') or last_sections)
 
 done = []
 if updating:

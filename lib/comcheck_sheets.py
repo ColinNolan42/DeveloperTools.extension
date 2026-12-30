@@ -10,46 +10,6 @@
 import math
 import re
 
-import comcheck_web
-
-_NAME_LIMIT = 45    # of the project name, so the sections always fit after it
-
-
-def report_name(project_name, sections):
-    """'COMcheck - Sample Cafe (Mechanical, Envelope).pdf'.
-
-    The name stays with the pages in the model, so an update can find the
-    project and the sections again (read_report_name)."""
-    labels = [label for key, label in comcheck_web.SECTIONS if key in sections]
-    return comcheck_web.safe_file_name('COMcheck - %s (%s)' % (
-        _short(project_name), ', '.join(labels)))
-
-
-def _short(project_name):
-    return comcheck_web.safe_file_name(project_name)[:-4][:_NAME_LIMIT].strip()
-
-
-def read_report_name(path):
-    """(project name, [section keys]) from report_name, or (None, None)."""
-    name = re.split(r'[\\/]', path or '')[-1]
-    found = re.match(r'COMcheck - (.+) \(([A-Za-z, ]+)\)(?: \(\d+\))?\.pdf$',
-                     name)
-    if not found:
-        return None, None
-    keys = dict((label, key) for key, label in comcheck_web.SECTIONS)
-    sections = [keys.get(part) for part in found.group(2).split(', ')]
-    if None in sections:
-        return None, None
-    return found.group(1), sections
-
-
-def match_project(projects, path):
-    """The one project whose name is on the placed pages, or None."""
-    name, _sections = read_report_name(path)
-    hits = [p for p in projects if name and _short(p['name']) == name]
-    return hits[0] if len(hits) == 1 else None
-
-
 def sheet_order(number):
     """Sort key that puts M9 before M10."""
     return [(1, int(part), '') if part.isdigit() else (0, 0, part)
@@ -65,20 +25,55 @@ def next_number(number, step=1):
     return number[:found.start()] + str(int(digits) + step).zfill(len(digits))
 
 
+def free_numbers(first, count, taken):
+    """The next `count` sheet numbers from `first`, stepping over any in use:
+    M005, then M007 when M006 is a schedule. None when it cannot count up."""
+    if first is None or next_number(first) is None:
+        return None
+    used = set(number.upper() for number in taken)
+    out, step = [], 0
+    while len(out) < count:
+        number = next_number(first, step)
+        if number.upper() not in used:
+            out.append(number)
+        step += 1
+    return out
+
+
+def _letters(number):
+    return re.match(r'[^0-9]*', number or '').group(0).upper()
+
+
+def neighbor(numbers, new_number):
+    """The sheet a new one is filed like: the closest before it with the same
+    letters (E004 for E005), else the first after it. None when there is none."""
+    same = sorted((n for n in numbers if _letters(n) == _letters(new_number)),
+                  key=sheet_order)
+    before = [n for n in same if sheet_order(n) < sheet_order(new_number)]
+    return before[-1] if before else (same[0] if same else None)
+
+
+def discipline(number):
+    """'ELECTRICAL' for E005. '' when the letters say nothing."""
+    return {'M': 'MECHANICAL', 'E': 'ELECTRICAL',
+            'P': 'PLUMBING'}.get(_letters(number)[:1], '')
+
+
 def find_sets(rows):
     """COMcheck sets on the sheets, one per PDF they came from.
 
     rows: [{'path', 'page', 'sheet', 'sheet_name', ...}] for every image placed
     on a sheet. A set counts when 'comcheck' is in the PDF name or the sheet
-    name. Mechanical and lighting reports come from two PDFs, so they stay two
-    sets. Returns [{'path', 'rows', 'sheets': [number], 'pages': n}].
+    name. Mechanical and electrical stay two sets, by their PDFs and by their
+    sheet letters. Returns [{'path', 'rows', 'sheets': [number], 'pages': n}].
     """
     by_path = {}
     for row in rows:
         path = row['path'] or ''
         if not path.lower().endswith('.pdf'):
             continue
-        by_path.setdefault(path.lower(), []).append(row)
+        by_path.setdefault((path.lower(), _letters(row['sheet'])),
+                           []).append(row)
     out = []
     for group in by_path.values():
         path = group[0]['path']
@@ -94,8 +89,19 @@ def find_sets(rows):
     return out
 
 
+def default_set(sets, prefix):
+    """The set to offer first: the only one on this user's sheets. -1 when it
+    is a real choice, None when every set is another discipline's, so an
+    electrical user is not offered the mechanical sheets to write over."""
+    mine = [i for i, found in enumerate(sets)
+            if _letters(found['sheets'][0]) == (prefix or '').upper()]
+    if not mine:
+        return None
+    return mine[0] if len(mine) == 1 else -1
+
+
 def set_label(found):
-    """'M005 to M006, 12 pages, COMcheck - Sample Cafe (Mechanical).pdf'."""
+    """'M005 to M006, 12 pages, 2026-12-30 - Sample Cafe - COMCHECK.pdf'."""
     sheets = found['sheets']
     where = sheets[0] if len(sheets) == 1 else '%s to %s' % (sheets[0],
                                                              sheets[-1])

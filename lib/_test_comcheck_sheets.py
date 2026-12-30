@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import comcheck_sheets as cs    # noqa: E402
 
-PDF = 'C:\\x\\COMcheck - Cafe (Mechanical).pdf'
+PDF = 'C:\\x\\2026-12-30 - Cafe - COMCHECK MECH.pdf'
 
 
 def rows(count, per_sheet=8, path=PDF, first=5, name='COMCHECK'):
@@ -30,46 +30,57 @@ def one_set(placed):
 
 class TestNames(unittest.TestCase):
 
-    def test_round_trip(self):
-        name = cs.report_name('00001 Cafe (Phase 2)', ['mechanical',
-                                                       'envelope'])
-        self.assertEqual(
-            name, 'COMcheck - 00001 Cafe (Phase 2) (Envelope, Mechanical).pdf')
-        for path in (name, 'C:\\a b\\' + name, name[:-4] + ' (2).pdf'):
-            self.assertEqual(cs.read_report_name(path),
-                             ('00001 Cafe (Phase 2)',
-                              ['envelope', 'mechanical']))
-
-    def test_other_pdfs_have_no_project(self):
-        for path in (None, '', 'COMcheck-Web_report_2026.PDF',
-                     'COMcheck - Cafe (Phase).pdf'):
-            self.assertEqual(cs.read_report_name(path), (None, None))
-
-    def test_match_project_needs_exactly_one(self):
-        cafe = {'id': 1, 'name': 'Cafe'}
-        self.assertEqual(cs.match_project([cafe, {'id': 2, 'name': 'Bar'}],
-                                          PDF), cafe)
-        self.assertIsNone(cs.match_project([cafe, dict(cafe, id=3)], PDF))
-        long = {'id': 4, 'name': 'A/B ' + 'long name ' * 20}
-        path = cs.report_name(long['name'], ['envelope', 'intlighting',
-                                             'extlighting', 'mechanical'])
-        self.assertEqual(cs.match_project([long], path), long)
-
     def test_next_number(self):
         self.assertEqual(cs.next_number('M009'), 'M010')
         self.assertEqual(cs.next_number('M0.4', 2), 'M0.6')
         self.assertIsNone(cs.next_number('M005A'))
 
 
+class TestNewSheets(unittest.TestCase):
+
+    def test_numbers_in_use_are_stepped_over(self):
+        self.assertEqual(cs.free_numbers('M006', 2, ['M005', 'm006', 'M008']),
+                         ['M007', 'M009'])
+        self.assertEqual(cs.free_numbers('M0.9', 1, ['M0.9']), ['M0.10'])
+        self.assertIsNone(cs.free_numbers('M005A', 1, []))
+        self.assertIsNone(cs.free_numbers(None, 1, []))
+
+    def test_filed_like_the_sheet_before_it(self):
+        have = ['E001', 'E101', 'M004', 'M101', 'TB-M01', 'P001']
+        self.assertEqual(cs.neighbor(have, 'M005'), 'M004')
+        self.assertEqual(cs.neighbor(have, 'E005'), 'E001')
+        self.assertEqual(cs.neighbor(have, 'E000'), 'E001')
+        self.assertIsNone(cs.neighbor(have, 'EN001'))
+
+    def test_discipline_when_there_is_no_neighbor(self):
+        self.assertEqual([cs.discipline(n) for n in
+                          ('M005', 'E0.4', 'P1', 'G001', '5')],
+                         ['MECHANICAL', 'ELECTRICAL', 'PLUMBING', '', ''])
+
+
 class TestFindSets(unittest.TestCase):
 
     def test_mechanical_and_lighting_stay_apart(self):
-        other = 'C:\\x\\COMcheck - Cafe (Interior Lighting).pdf'
+        other = 'C:\\x\\2026-12-30 - Cafe - COMCHECK ELEC.pdf'
         got = cs.find_sets(rows(10, first=9) + rows(3, path=other, first=2))
         self.assertEqual([s['sheets'] for s in got],
                          [['M002'], ['M009', 'M010']])
         self.assertEqual(cs.set_label(got[1]), 'M009 to M010, 10 pages, '
-                         'COMcheck - Cafe (Mechanical).pdf')
+                         '2026-12-30 - Cafe - COMCHECK MECH.pdf')
+
+    def test_the_whole_report_on_m_and_e_sheets_is_two_sets(self):
+        elec = [dict(r, sheet=r['sheet'].replace('M', 'E')) for r in rows(3)]
+        got = cs.find_sets(rows(3) + elec)
+        self.assertEqual([s['sheets'] for s in got], [['E005'], ['M005']])
+        self.assertEqual([cs.default_set(got, p) for p in ('E', 'm', 'P')],
+                         [0, 1, None])
+        self.assertEqual(cs.default_set(got + got, 'M'), -1)
+
+    def test_one_set_is_offered_only_to_its_own_discipline(self):
+        mech = cs.find_sets(rows(3))
+        self.assertEqual(cs.default_set(mech, 'M'), 0)
+        self.assertIsNone(cs.default_set(mech, 'E'))
+        self.assertIsNone(cs.default_set([], 'M'))
 
     def test_other_images_are_left_alone(self):
         self.assertEqual(cs.find_sets(

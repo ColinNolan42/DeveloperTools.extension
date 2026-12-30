@@ -1518,13 +1518,13 @@ _COMCHECK_BODY = (
     + ''.join('<CheckBox x:Name="cb_%s" Content="%s" IsChecked="True"'
               ' Margin="0,3,14,3"/>' % section
               for section in comcheck_web.SECTIONS) + '</WrapPanel>' +
-    _browse_row('Keep a copy in', 'tb_folder', 'btn_folder', 8) +
-    _hint('Optional. Left blank, no PDF is kept; the pages are stored in the '
-          'model. Mark a report as the final submission on COMcheck Web. This '
-          'tool only reads the project.', '0,0,0,0') +
+    _browse_row('Energy Compliance', 'tb_folder', 'btn_folder', 8) +
+    _hint('The project\'s Energy Compliance folder. Saved as DATE - Project - '
+          'COMCHECK. An update replaces the older PDF. Mark the final '
+          'submission on COMcheck Web; this tool only reads the project.', '0,0,0,0') +
     '</StackPanel></Border>'
     '<RadioButton x:Name="rb_file" GroupName="cc_source"'
-    ' Content="PDF file already downloaded"/>'
+    ' Content="PDF already in the Energy Compliance folder"/>'
     '<Border x:Name="pnl_file" Style="{DynamicResource RjaGroupBorder}"'
     ' Margin="20,6,0,0" Visibility="Collapsed">' +
     _browse_row('PDF file', 'tb_pdf', 'btn_pdf') + '</Border>' +
@@ -1573,7 +1573,12 @@ def show_comcheck_dialog(title, data, use_theme=True):
           load(token or None) -> (projects, message), where a token given is
           saved first and projects is None when there is no list to show,
           filter(projects, text), label(project),
-          sets [{label, size, sections}] already on sheets, and
+          sets [{label, size, sections, folder}] already on sheets,
+          first_set (index, -1 to ask, None to open on new sheets),
+          prefix and sections last used,
+          folder_fault(folder) -> why a folder cannot be used or None,
+          wrong_set(set index, sections or None, pdf path) -> why the report
+          cannot replace that set or None, and
           match(projects, set index) -> the project they came from or None.
     """
     import os
@@ -1628,6 +1633,8 @@ def show_comcheck_dialog(title, data, use_theme=True):
         if not rb_update.IsChecked or cb_sets.SelectedIndex < 0:
             return
         chosen = data['sets'][cb_sets.SelectedIndex]
+        if chosen['folder']:
+            tb_folder.Text = chosen['folder']
         if chosen['size']:
             cb_size.SelectedItem = chosen['size']
         if chosen['sections']:
@@ -1665,11 +1672,15 @@ def show_comcheck_dialog(title, data, use_theme=True):
         show_if(_named(win, 'pnl_new'), not update)
         _named(win, 'btn_ok').Content = ('Update Sheets' if update
                                          else 'Place Sheets')
-        pick_placed_project()
+        if update and len(data['sets']) == 1 and cb_sets.SelectedIndex < 0:
+            cb_sets.SelectedIndex = 0       # runs on_set
+        else:
+            pick_placed_project()
 
     def on_set():
         # Never carry one set's project over to another set's sheets.
         lst.SelectedIndex = -1
+        tb_folder.Text = ''
         for _key, box in checks:
             box.IsChecked = True
         pick_placed_project()
@@ -1683,7 +1694,7 @@ def show_comcheck_dialog(title, data, use_theme=True):
         load(typed)
 
     def on_folder():
-        picked = forms.pick_folder(title='Save the COMcheck PDF in')
+        picked = forms.pick_folder(title='Energy Compliance folder')
         if picked:
             tb_folder.Text = picked
 
@@ -1719,8 +1730,11 @@ def show_comcheck_dialog(title, data, use_theme=True):
     cb_sets.SelectionChanged += guarded(on_set)
     show_if(_named(win, 'pnl_mode'), bool(data['sets']))
     show_if(_named(win, 'pnl_update'), False)
-    if data['sets']:
-        cb_sets.SelectedIndex = 0
+    tb_prefix.Text = data['prefix']
+    for key, box in checks:
+        box.IsChecked = key in data['sections']
+    if data['sets'] and data['first_set'] is not None:
+        cb_sets.SelectedIndex = data['first_set']
         rb_update.IsChecked = True
     # After the window is up, so a slow connection never hides the dialog.
     tb_status.Text = 'Loading your COMcheck projects...'
@@ -1738,6 +1752,8 @@ def show_comcheck_dialog(title, data, use_theme=True):
                'sheet_number': tb_number.Text.strip(),
                'titleblock': cb_titleblock.SelectedItem,
                'sheet_size': cb_size.SelectedItem}
+        if update and cb_sets.SelectedIndex < 0:
+            errors.append((None, 'Pick which COMcheck pages to update.'))
         if web:
             if lst.SelectedIndex < 0:
                 errors.append((None, 'Pick a COMcheck project, or use a PDF '
@@ -1746,11 +1762,21 @@ def show_comcheck_dialog(title, data, use_theme=True):
                 out['project'] = state['shown'][lst.SelectedIndex]
             if not out['sections']:
                 errors.append((None, 'Tick at least one report section.'))
-            if out['save_folder'] and not os.path.isdir(out['save_folder']):
-                errors.append((tb_folder, 'That folder was not found. Pick '
-                                          'another, or leave it blank.'))
+            fault = data['folder_fault'](out['save_folder'])
+            if fault:
+                errors.append((tb_folder, fault))
         elif not os.path.isfile(out['pdf_path']):
             errors.append((tb_pdf, 'Pick the COMcheck PDF.'))
+        else:
+            fault = data['folder_fault'](os.path.dirname(out['pdf_path']))
+            if fault:
+                errors.append((tb_pdf, fault))
+        if update and cb_sets.SelectedIndex >= 0:
+            fault = data['wrong_set'](cb_sets.SelectedIndex,
+                                      out['sections'] if web else None,
+                                      out['pdf_path'])
+            if fault:
+                errors.append((None, fault))
         # On an update the sheets keep their own numbers.
         if not update and not out['sheet_prefix']:
             errors.append((tb_prefix, 'Enter a sheet prefix.'))

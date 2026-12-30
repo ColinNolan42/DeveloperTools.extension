@@ -268,24 +268,7 @@ class TestToken(unittest.TestCase):
         self.assertEqual(found, [])
 
 
-class TestSave(unittest.TestCase):
-
-    def setUp(self):
-        self.folder = tempfile.mkdtemp()
-
-    def tearDown(self):
-        shutil.rmtree(self.folder)
-
-    def test_never_replaces_a_file(self):
-        first = cw.save_pdf(b'one', self.folder, 'A.pdf')
-        second = cw.save_pdf(b'two', self.folder, 'A.pdf')
-        self.assertEqual(os.path.basename(second), 'A (2).pdf')
-        with open(first, 'rb') as f:
-            self.assertEqual(f.read(), b'one')
-
-    def test_missing_folder(self):
-        for folder in (None, '', os.path.join(self.folder, 'nope')):
-            self.assertRaises(cw.ComcheckError, cw.save_pdf, b'x', folder, 'A')
+class TestFileName(unittest.TestCase):
 
     def test_file_name_cannot_leave_the_folder(self):
         self.assertEqual(cw.safe_file_name('../../x/evil.pdf'), 'x evil.pdf')

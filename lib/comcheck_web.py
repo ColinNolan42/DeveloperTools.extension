@@ -411,7 +411,7 @@ def _warnings(building, sections, changed=()):
 
 
 # ---------------------------------------------------------------------------
-# Saving
+# File name
 # ---------------------------------------------------------------------------
 
 def safe_file_name(name):
@@ -421,23 +421,3 @@ def safe_file_name(name):
     if name.lower().endswith('.pdf'):
         name = name[:-4].strip(' .')
     return (name[:120].strip(' .') or 'COMcheck') + '.pdf'
-
-
-def save_pdf(pdf, folder, file_name):
-    """Write the PDF and return its path. Never replaces an existing file:
-    a second pull is saved as 'name (2).pdf'."""
-    if not folder or not os.path.isdir(folder):
-        raise ComcheckError('The save folder was not found: %s' % folder)
-    stem = safe_file_name(file_name)[:-4]
-    path = os.path.join(folder, stem + '.pdf')
-    n = 2
-    while os.path.exists(path):
-        path = os.path.join(folder, '%s (%d).pdf' % (stem, n))
-        n += 1
-    try:
-        with open(path, 'wb') as f:
-            f.write(pdf)
-    except (IOError, OSError):
-        raise ComcheckError('The PDF could not be saved in %s. Check that '
-                            'you can write there.' % folder)
-    return path

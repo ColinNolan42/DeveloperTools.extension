@@ -8,6 +8,7 @@ Run:  python _test_comcheck_button.py
 """
 
 import collections
+import datetime
 import io
 import os
 import shutil
@@ -75,6 +76,7 @@ class TitleBlock(Element):
 
 
 class ViewSheet(Element):
+    IsPlaceholder = False
     SheetNumber = Name = ''
     filed_like = None
 
@@ -195,9 +197,20 @@ def file_like_source_sheet(_doc, new_sheet, source_sheet):
     return 'browser fault'
 
 
+TODAY = datetime.date.today().isoformat()
+
+
 class Anything(object):
     def __getattr__(self, name):
         return name
+
+
+class Config(object):
+    def get_option(self, name, default):
+        return getattr(self, name, default)
+
+
+CONFIG = Config()
 
 
 def run_in_transaction(doc, _name, action):
@@ -226,7 +239,7 @@ def run_button(doc, answers, pages, folder):
         seen['data'] = data
         return dict({'sheet_size': '30 x 42', 'titleblock': 'RJA : Permit',
                      'sheet_prefix': 'M', 'sheet_number': '005',
-                     'sections': ['mechanical'], 'save_folder': '',
+                     'sections': ['mechanical'], 'save_folder': folder,
                      'project': {'id': 1, 'name': 'Cafe'}, 'source': 'web',
                      'update': None}, **answers)
 
@@ -251,7 +264,9 @@ def run_button(doc, answers, pages, folder):
         'pyrevit': types.SimpleNamespace(
             forms=types.SimpleNamespace(WPFWindow=object),
             revit=types.SimpleNamespace(doc=doc, uidoc=None),
-            script=types.SimpleNamespace(exit=exit_)),
+            script=types.SimpleNamespace(
+                exit=exit_, save_config=lambda: None,
+                get_config=lambda _name: CONFIG)),
         'System.Windows': types.ModuleType('System.Windows'),
         'System.Windows.Input': types.SimpleNamespace(
             Cursors=Anything(), Mouse=types.SimpleNamespace()),
@@ -271,27 +286,20 @@ def run_button(doc, answers, pages, folder):
         ImagePlacementOptions=types.SimpleNamespace)
     old = dict((k, sys.modules.get(k)) for k in modules)
     kept = (comcheck_web.read_token, comcheck_web.get_report,
-            comcheck_web.save_pdf, tempfile.tempdir)
+            comcheck_web.TOKEN_HELP)
     comcheck_web.read_token = lambda: 'x'
     comcheck_web.get_report = lambda *a: {'pdf': pdf, 'warnings': []}
-    if answers.get('save_fails'):
-        def no_save(*_args):
-            raise comcheck_web.ComcheckError('The PDF could not be saved.')
-        comcheck_web.save_pdf = no_save
-    tempfile.tempdir = folder
     sys.modules.update(modules)
     try:
         with io.open(SCRIPT, encoding='utf-8') as f:
             code = compile(f.read().replace('# encoding: utf-8', '#'),
                            SCRIPT, 'exec')
-        # In IronPython a file read as bytes is text to the re module.
-        exec(code, {'__name__': '__main__', 'open': lambda path, _mode:
-                    io.open(path, encoding='latin-1')})
+        exec(code, {'__name__': '__main__'})
     except Exit:
         pass
     finally:
         (comcheck_web.read_token, comcheck_web.get_report,
-         comcheck_web.save_pdf, tempfile.tempdir) = kept
+         comcheck_web.TOKEN_HELP) = kept
         for name, module in old.items():
             if module is None:
                 del sys.modules[name]
@@ -303,15 +311,25 @@ def run_button(doc, answers, pages, folder):
 class TestButton(unittest.TestCase):
 
     def setUp(self):
-        self.folder = tempfile.mkdtemp()
+        self.root = tempfile.mkdtemp()
+        self.folder = os.path.join(self.root, 'Energy Compliance')
+        os.mkdir(self.folder)
+        CONFIG.__dict__.clear()
         self.doc = Doc()
         TitleBlockType(self.doc)
 
     def tearDown(self):
-        shutil.rmtree(self.folder)
+        shutil.rmtree(self.root)
 
     def press(self, pages, **answers):
         return run_button(self.doc, answers, pages, self.folder)
+
+    def files(self):
+        return sorted(os.listdir(self.folder))
+
+    def put(self, name, text=b'old'):
+        with open(os.path.join(self.folder, name), 'wb') as f:
+            f.write(text)
 
     def pages_on(self):
         out = {}
@@ -321,21 +339,106 @@ class TestButton(unittest.TestCase):
                 self.doc.GetElement(image.type_id).PageNumber)
         return dict((k, sorted(v)) for k, v in out.items())
 
-    def test_new_sheets_then_no_file_left_behind(self):
+    def test_new_sheets_and_the_pdf_is_filed(self):
         message, data = self.press(10)
         self.assertEqual(data['sets'], [])
         self.assertEqual(self.pages_on(), {'M005': list(range(1, 9)),
                                            'M006': [9, 10]})
         self.assertIn('10 page(s) placed', message)
-        self.assertIn('No PDF copy was kept', message)
-        self.assertEqual(os.listdir(self.folder), [])
+        self.assertEqual(self.files(), [TODAY + ' - Cafe - COMCHECK MECH.pdf'])
 
-    def test_a_copy_is_kept_when_a_folder_is_given(self):
-        keep = os.path.join(self.folder, 'keep')
-        os.mkdir(keep)
-        message, _data = self.press(2, save_folder=keep)
-        self.assertEqual(os.listdir(keep), ['COMcheck - Cafe (Mechanical).pdf'])
-        self.assertIn('PDF saved', message)
+    def test_an_update_replaces_the_older_pdf(self):
+        old = '2026-01-05 - Cafe - COMCHECK MECH.pdf'
+        keep = ['2026-01-05 - Cafe - COMCHECK ELEC.pdf',
+                '2026-01-05 - Other - COMCHECK MECH.pdf',
+                'DEC checklist.pdf']
+        self.press(2)
+        for image_type in self.doc.of(ImageType):
+            image_type.Path = os.path.join(self.folder, old)
+        os.remove(os.path.join(self.folder, self.files()[0]))
+        for name in keep + [old]:
+            self.put(name)
+        message, data = self.press(2, update=0)
+        self.assertEqual(data['sets'][0]['folder'], self.folder)
+        self.assertEqual(self.files(), sorted(
+            keep + [TODAY + ' - Cafe - COMCHECK MECH.pdf']))
+        self.assertIn('Replaced: ' + old, message)
+
+    def test_a_failed_update_keeps_the_older_pdf(self):
+        old = '2026-01-05 - Cafe - COMCHECK MECH.pdf'
+        self.press(1)
+        for image_type in self.doc.of(ImageType):
+            image_type.Path = os.path.join(self.folder, old)
+        os.rename(os.path.join(self.folder, self.files()[0]),
+                  os.path.join(self.folder, old))
+        self.doc.fail_page = 1
+        self.press(1, update=0)
+        self.assertEqual(self.files(), [old])
+
+    def test_a_pdf_still_on_other_sheets_is_kept(self):
+        whole = ['envelope', 'intlighting', 'extlighting', 'mechanical']
+        self.press(1, sections=whole)
+        self.press(1, sections=whole, sheet_prefix='E')
+        name = self.files()[0]
+        self.press(1, update=1, sections=['mechanical'])
+        self.assertEqual(self.files(), [
+            TODAY + ' - Cafe - COMCHECK MECH.pdf', name])
+
+    def test_a_renamed_project_still_replaces_its_own_pdf(self):
+        self.press(1)
+        self.press(1, update=0, project={'id': 1, 'name': 'Cafe Phase 2'},
+                   sections=['envelope', 'mechanical'])
+        self.assertEqual(self.files(), [
+            TODAY + ' - Cafe Phase 2 - COMCHECK ENV MECH.pdf'])
+
+    def test_same_day_update_writes_over_the_pdf(self):
+        self.press(1)
+        self.press(2, update=0)
+        self.assertEqual(self.files(), [TODAY + ' - Cafe - COMCHECK MECH.pdf'])
+        self.assertEqual(self.pages_on(), {'M005': [1, 2]})
+
+    def test_mechanical_and_electrical_do_not_touch_each_other(self):
+        neighbors = {}
+        for number, comment in (('M004', 'MECH'), ('E004', 'ELEC')):
+            neighbors[number] = ViewSheet(self.doc)
+            neighbors[number].SheetNumber = number
+            neighbors[number].comments.Set(comment)
+        self.press(9)
+        CONFIG.prefix = 'E'
+        lighting = ['intlighting', 'extlighting']
+        _message, data = self.press(9, sheet_prefix='E', sections=lighting)
+        # only mechanical is placed, so electrical is not offered an update
+        self.assertEqual((len(data['sets']), data['first_set']), (1, None))
+        self.assertIn('M005 holds the Mechanical report',
+                      data['wrong_set'](0, lighting, ''))
+        self.assertIsNone(data['wrong_set'](0, ['mechanical'], ''))
+        self.assertIsNone(data['wrong_set'](0, None, 'C:\\x\\site.pdf'))
+        self.assertEqual(sorted(self.pages_on()),
+                         ['E005', 'E006', 'M005', 'M006'])
+        self.assertEqual(self.files(), [
+            TODAY + ' - Cafe - COMCHECK ELEC.pdf',
+            TODAY + ' - Cafe - COMCHECK MECH.pdf'])
+        sheets = dict((s.SheetNumber, s) for s in self.doc.of(ViewSheet))
+        self.assertIs(sheets['E005'].filed_like, neighbors['E004'])
+        self.assertEqual(sheets['E005'].comments.value, 'ELEC')
+        self.assertEqual(sheets['M005'].comments.value, 'MECH')
+        # the electrical user's next run opens on electrical
+        message, data = self.press(8, update=0, sections=['intlighting',
+                                                          'extlighting'])
+        self.assertEqual((data['prefix'], data['sections'], data['first_set']),
+                         ('E', ['intlighting', 'extlighting'], 0))
+        self.assertIn('updated on E005, E006', message)
+        self.assertIn('left on E006', message)
+        self.assertEqual(self.pages_on()['M006'], [9])
+
+    def test_a_pdf_that_cannot_be_written_stops_before_revit(self):
+        self.press(1)
+        os.remove(os.path.join(self.folder, self.files()[0]))
+        os.mkdir(os.path.join(self.folder,
+                              TODAY + ' - Cafe - COMCHECK MECH.pdf'))
+        message, _data = self.press(3, update=0)
+        self.assertIn('close it and run again', message)
+        self.assertEqual(self.pages_on(), {'M005': [1]})
 
     def test_update_keeps_sheets_and_moved_pages(self):
         self.press(3)
@@ -378,6 +481,12 @@ class TestButton(unittest.TestCase):
         self.assertEqual(added.comments.value, 'ELECTRICAL')
         self.assertIn('browser fault', message)
 
+    def test_a_sheet_with_no_folder_to_copy_is_named(self):
+        message, _data = self.press(1)
+        self.assertNotIn('by hand', message)        # Comments says MECHANICAL
+        message, _data = self.press(9, sheet_prefix='G')
+        self.assertIn('no sheet like G005, G006', message)
+
     def test_an_error_without_text_is_still_an_error(self):
         self.press(1)
         self.doc.fail_page, self.doc.fail_text = 1, ''
@@ -418,32 +527,33 @@ class TestButton(unittest.TestCase):
         self.assertEqual(self.doc.GetElement(
             added[0].OwnerViewId).SheetNumber, 'M006')
 
-    def test_a_temp_file_that_stays_is_named_when_the_download_fails(self):
-        real, shutil.rmtree = shutil.rmtree, lambda *a, **k: None
-        try:
-            message, _data = self.press(3, project={'id': 1, 'name': 'Cafe'},
-                                        save_fails=True)
-        finally:
-            shutil.rmtree = real
-        self.assertIn('Nothing was placed', message)
-        self.assertIn('could not be deleted', message)
-
-    def test_a_taken_number_changes_nothing(self):
+    def test_a_full_sheet_goes_to_the_next_free_number(self):
         self.press(8)
-        taken = ViewSheet(self.doc)
-        taken.SheetNumber = 'M006'
-        message, _data = self.press(9, update=0)
-        self.assertIn('Sheet M006 already exists', message)
-        self.assertEqual([t.loads for t in self.doc.of(ImageType)], [1] * 8)
-        self.assertEqual(os.listdir(self.folder), [])
+        for number in ('M006', 'M007'):
+            ViewSheet(self.doc).SheetNumber = number
+        message, _data = self.press(17, update=0)
+        self.assertEqual(self.pages_on(), {
+            'M005': list(range(1, 9)), 'M008': list(range(9, 17)),
+            'M009': [17]})
+        self.assertIn('2 new sheet(s): M008, M009', message)
+
+    def test_a_first_number_in_use_saves_nothing(self):
+        ViewSheet(self.doc).SheetNumber = 'M005'
+        message, _data = self.press(1)
+        self.assertIn('Sheet M005 already exists', message)
+        self.assertEqual(self.files(), [])
 
     def test_a_failed_page_changes_nothing(self):
         self.press(3)
+        name = self.files()[0]
+        self.put(name, b'yesterday')
         self.doc.fail_page = 3
         message, _data = self.press(3, update=0)
         self.assertIn('nothing was changed: page could not be read', message)
         self.assertEqual([t.loads for t in self.doc.of(ImageType)], [1] * 3)
-        self.assertEqual(os.listdir(self.folder), [])
+        self.assertEqual(self.files(), [name])
+        with open(os.path.join(self.folder, name), 'rb') as f:
+            self.assertEqual(f.read(), b'yesterday')
 
     def test_downloaded_file_is_never_deleted(self):
         path = os.path.join(self.folder, 'report.pdf')
