@@ -2,8 +2,9 @@
 # water_perf_run.py
 # The Water Performance pipeline. READ ONLY apart from one duplicated view.
 #
-#   dialog -> choose RPZ / tee -> pick -> traverse -> split return -> size
-#   (in memory, nothing written) -> judge each pipe against the firm table ->
+#   plan view check -> dialog -> choose RPZ / tee -> pick -> traverse ->
+#   split return -> size (in memory, nothing written) -> judge each pipe
+#   against the firm table ->
 #   copy the active plan view and color it -> print the flagged pipes
 #
 # Pass/fail is the drawn size against the firm table size. Computed speed is
@@ -51,18 +52,18 @@ def run(doc, uidoc, output, forms):
     console_report.start_theme(output, ui_helpers.revit_is_dark())
     output.print_md("# Water Performance")
 
+    # Before the dialog and the picks, as Duct Performance does (Colin,
+    # 2026-12-30), so a wrong view never costs a filled in dialog.
     view = doc.ActiveView
+    if not isinstance(view, ViewPlan) or view.IsTemplate:
+        forms.alert("Open a floor plan view first, then run Water "
+                    "Performance.", title="Water Performance")
+        return False
+
     settings = ui_helpers.show_water_performance_dialog(
         "Water Performance - 2024 IPC", water_run.project_info(doc, output))
     if settings is None:
         output.print_md("Cancelled. Nothing was changed.")
-        return False
-    # Only the size and velocity check colors a copy of the plan.
-    if settings["velocity"] and (not isinstance(view, ViewPlan) or
-                                 view.IsTemplate):
-        forms.alert("Open the floor plan to check, then run again. Pipe size "
-                    "and velocity colors a copy of the active plan view.",
-                    title="Water Performance")
         return False
 
     origin, upstream = water_run.pick_origin(
