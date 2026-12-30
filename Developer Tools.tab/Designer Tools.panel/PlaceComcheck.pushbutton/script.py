@@ -312,7 +312,8 @@ def placed_pages():
     return rows
 
 
-placed_sets = comcheck_sheets.find_sets(placed_pages())
+all_placed = placed_pages()
+placed_sets = comcheck_sheets.find_sets(all_placed)
 
 
 def view_of(found, number):
@@ -480,24 +481,34 @@ SHEET_ORIGIN_X = MARGIN_LEFT
 SHEET_ORIGIN_Y = sheet_h - MARGIN_TOP
 
 # 5. What goes where
+def in_cells(point):
+    """A sheet point as (across, down) in grid cells from the top left."""
+    return ((point.X - SHEET_ORIGIN_X) / (CELL_W + GAP_COL),
+            (SHEET_ORIGIN_Y - point.Y) / (CELL_H + GAP_ROW))
+
+
 def slot_of(image):
     """The grid slot an image sits in, or None when it is off the grid."""
-    center = image.GetLocation(BoxPlacement.Center)
-    return comcheck_sheets.slot_at(
-        (center.X - SHEET_ORIGIN_X) / (CELL_W + GAP_COL),
-        (SHEET_ORIGIN_Y - center.Y) / (CELL_H + GAP_ROW), COLS, ROWS)
+    across, down = in_cells(image.GetLocation(BoxPlacement.Center))
+    return comcheck_sheets.slot_at(across, down, COLS, ROWS)
 
 
+def slots_of(image):
+    """Every grid slot an image covers."""
+    left, top = in_cells(image.GetLocation(BoxPlacement.TopLeft))
+    right, bottom = in_cells(image.GetLocation(BoxPlacement.BottomRight))
+    return comcheck_sheets.slots_under(left, top, right, bottom, COLS, ROWS)
+
+
+others = []
 if updating:
     for placed in updating['rows']:
         placed['slot'] = slot_of(placed['image'])
-    plan = comcheck_sheets.plan_update(updating, page_count, PAGES_PER_SHEET)
-else:
-    plan = {'swap': [], 'remove': [], 'emptied': [],
-            'add': [(page, (page - 1) // PAGES_PER_SHEET,
-                     (page - 1) % PAGES_PER_SHEET)
-                    for page in range(1, page_count + 1)],
-            'new_sheets': (page_count + PAGES_PER_SHEET - 1) // PAGES_PER_SHEET}
+    others = comcheck_sheets.others_on(all_placed, updating)
+    for placed in others:
+        placed['slots'] = slots_of(placed['image'])
+plan = comcheck_sheets.plan_update(updating or comcheck_sheets.NO_SET,
+                                   page_count, PAGES_PER_SHEET, others)
 
 # Check for sheet number collisions before starting the transaction
 new_numbers = [make_sheet_number(idx) if first_number else None

@@ -116,6 +116,42 @@ class TestPlan(unittest.TestCase):
         for across, down in ((-0.1, 0.5), (4, 0.5), (0.5, 2)):
             self.assertIsNone(cs.slot_at(across, down, 4, 2))
 
+    def test_slots_under_ignores_a_small_spill(self):
+        self.assertEqual(cs.slots_under(0.0, 0.0, 1.15, 1.02, 4, 2), set([0]))
+        self.assertEqual(cs.slots_under(1.5, 0.0, 2.4, 0.9, 4, 2),
+                         set([1, 2]))
+        self.assertEqual(cs.slots_under(2.4, 1.4, 2.5, 1.5, 4, 2), set([6]))
+        self.assertEqual(cs.slots_under(4.2, 0.0, 5.0, 0.9, 4, 2), set())
+
+    def test_an_added_page_stays_off_another_report(self):
+        found = one_set(rows(3))
+        other = [{'sheet': 'M005', 'slots': set([4])}]
+        self.assertEqual(cs.plan_update(found, 4, 8, other)['add'],
+                         [(4, 0, 3)])
+        plan = cs.plan_update(found, 5, 8, other)
+        self.assertEqual(plan['add'], [(4, 1, 0), (5, 1, 1)])
+        self.assertEqual(plan['new_sheets'], 1)
+
+    def test_a_sheet_holding_another_report_is_not_emptied(self):
+        other = [{'sheet': 'M006', 'slots': set([5])}]
+        plan = cs.plan_update(one_set(rows(10)), 8, 8, other)
+        self.assertEqual((plan['remove'], plan['emptied']), ([9, 10], []))
+
+    def test_no_set_yet_is_a_plain_placement(self):
+        self.assertEqual(
+            cs.plan_update(cs.NO_SET, 9, 8),
+            {'swap': [], 'remove': [], 'emptied': [], 'new_sheets': 2,
+             'add': [(p, (p - 1) // 8, (p - 1) % 8) for p in range(1, 10)]})
+
+    def test_others_on_the_same_sheets(self):
+        own = rows(3)
+        stamp = {'path': 'C:\\stamp.png', 'page': 1, 'sheet': 'M005',
+                 'sheet_name': 'COMCHECK'}
+        away = dict(stamp, sheet='M009')
+        placed = own + [stamp, away]
+        found = one_set(placed)
+        self.assertEqual(cs.others_on(placed, found), [stamp])
+
     def test_a_page_moved_on_its_own_sheet_counts_as_rearranged(self):
         placed = rows(4)
         placed[0]['slot'] = 4

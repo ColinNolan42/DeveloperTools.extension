@@ -136,6 +136,9 @@ class ImageInstance(Element):
         if point == 'Center':
             return Point(self.corner.X + self.Width / 2,
                          self.corner.Y - self.Height / 2, 0)
+        if point == 'BottomRight':
+            return Point(self.corner.X + self.Width,
+                         self.corner.Y - self.Height, 0)
         return self.corner
 
     def SetLocation(self, corner, _point):
@@ -401,6 +404,19 @@ class TestButton(unittest.TestCase):
         images[0].corner = Point(spots[2].X + pitch, spots[0].Y, 0)
         self.press(4, update=0)
         self.assertEqual(self.pages_on(), {'M005': [1, 2, 3], 'M006': [4]})
+
+    def test_an_added_page_stays_off_another_report_on_the_sheet(self):
+        self.press(4)
+        spots = [i.corner for i in self.doc.of(ImageInstance)]
+        self.press(1, sheet_number='020', project={'id': 2, 'name': 'Bar'})
+        other = self.doc.of(ImageInstance)[-1]
+        other.OwnerViewId = self.doc.of(ViewSheet)[0].Id
+        other.corner = Point(spots[0].X, spots[0].Y - 1.07, 0)
+        self.press(5, update=0)
+        added = [i for i in self.doc.of(ImageInstance)
+                 if self.doc.GetElement(i.type_id).PageNumber == 5]
+        self.assertEqual(self.doc.GetElement(
+            added[0].OwnerViewId).SheetNumber, 'M006')
 
     def test_a_temp_file_that_stays_is_named_when_the_download_fails(self):
         real, shutil.rmtree = shutil.rmtree, lambda *a, **k: None

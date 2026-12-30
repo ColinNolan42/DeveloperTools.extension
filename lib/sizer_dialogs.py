@@ -16,6 +16,8 @@
 
 from xml.sax.saxutils import escape as _xml_escape
 
+import comcheck_sheets
+import comcheck_web
 import gas_tables
 import shared_params
 import sizing_engine
@@ -1513,14 +1515,9 @@ _COMCHECK_BODY = (
     '<TextBlock Text="Sections to include" FontWeight="SemiBold"'
     ' Margin="0,10,0,2"/>'
     '<WrapPanel>'
-    '<CheckBox x:Name="cb_envelope" Content="Envelope" IsChecked="True"'
-    ' Margin="0,3,16,3"/>'
-    '<CheckBox x:Name="cb_intlighting" Content="Interior Lighting"'
-    ' IsChecked="True" Margin="0,3,16,3"/>'
-    '<CheckBox x:Name="cb_extlighting" Content="Exterior Lighting"'
-    ' IsChecked="True" Margin="0,3,16,3"/>'
-    '<CheckBox x:Name="cb_mechanical" Content="Mechanical" IsChecked="True"'
-    ' Margin="0,3,0,3"/></WrapPanel>' +
+    + ''.join('<CheckBox x:Name="cb_%s" Content="%s" IsChecked="True"'
+              ' Margin="0,3,14,3"/>' % section
+              for section in comcheck_web.SECTIONS) + '</WrapPanel>' +
     _browse_row('Keep a copy in', 'tb_folder', 'btn_folder', 8) +
     _hint('Optional. Left blank, no PDF is kept; the pages are stored in the '
           'model. Mark a report as the final submission on COMcheck Web. This '
@@ -1580,7 +1577,6 @@ def show_comcheck_dialog(title, data, use_theme=True):
           match(projects, set index) -> the project they came from or None.
     """
     import os
-    import re
     from pyrevit import forms
     from System.Windows import Visibility
     from System.Windows.Controls import ListBoxItem
@@ -1602,10 +1598,8 @@ def show_comcheck_dialog(title, data, use_theme=True):
     cb_titleblock = _named(win, 'cb_titleblock')
     cb_size = _named(win, 'cb_size')
     tb_page_count = _named(win, 'tb_page_count')
-    checks = [('envelope', _named(win, 'cb_envelope')),
-              ('intlighting', _named(win, 'cb_intlighting')),
-              ('extlighting', _named(win, 'cb_extlighting')),
-              ('mechanical', _named(win, 'cb_mechanical'))]
+    checks = [(key, _named(win, 'cb_' + key))
+              for key, _label in comcheck_web.SECTIONS]
     layout = [(key, label, _named(win, 'tb_' + key))
               for key, label in COMCHECK_LAYOUT]
     _named(win, 'btn_ok').Content = 'Place Sheets'
@@ -1760,7 +1754,8 @@ def show_comcheck_dialog(title, data, use_theme=True):
         # On an update the sheets keep their own numbers.
         if not update and not out['sheet_prefix']:
             errors.append((tb_prefix, 'Enter a sheet prefix.'))
-        if not update and not re.search(r'\d$', out['sheet_number']):
+        if not update and comcheck_sheets.next_number(
+                out['sheet_number']) is None:
             errors.append((tb_number, 'The sheet number shall end in a '
                                       'number, like 04, 0.4 or 005.'))
         before = len(errors)

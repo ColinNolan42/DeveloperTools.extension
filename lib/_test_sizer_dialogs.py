@@ -100,6 +100,15 @@ def _names_looked_up(function_name):
     return set(re.findall(r"_named\(win, '([A-Za-z_0-9]+)'\)", body))
 
 
+class TestComcheckSections(unittest.TestCase):
+
+    def test_the_dialog_shows_the_sections_comcheck_web_knows(self):
+        import comcheck_web
+        shown = re.findall(r'<CheckBox x:Name="cb_(\w+)" Content="([^"]+)"',
+                           sizer_dialogs._COMCHECK_BODY)
+        self.assertEqual(shown, comcheck_web.SECTIONS)
+
+
 class TestXamlIsWellFormed(unittest.TestCase):
 
     def test_every_body_parses(self):
