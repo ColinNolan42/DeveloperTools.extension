@@ -377,6 +377,46 @@ class TestASecondLongWingIsItsOwnLoop(unittest.TestCase):
         self.assertAlmostEqual(leg["gpm"], 0.5)
 
 
+class TestFixturesInSeriesAreALoop(unittest.TestCase):
+    """Colin, 2026-12-30: a loop picks up one or more fixtures, a branch only
+    one, and several loops can run together (bench 1 restroom loop)."""
+
+    def _legs(self, own_return=12.0):
+        """The hot main runs through lav 40, then on to lav 13, whose return
+        30 joins the longer return at tee 21."""
+        g = build_loop_and_branch()
+        g.nodes[12].children_by_system[HOT] = []
+        add_node(g, 40, water_graph.KIND_FIXTURE, parent=12, system=HOT,
+                 cw=1.5, hw=1.5, total=2.0, fixture_name="L-3")
+        g.nodes[40].type_name = "Lavatory"
+        g.nodes[40].is_public = True
+        hot_pipe(g, 41, 40, 6.0)
+        link(g, 41, 13, HOT)
+        g.nodes[30].length_feet = own_return
+        water_graph.apply_return_system_types(g, [RETURN_TYPE])
+        r = water_recirc.analyze(g)
+        return r, dict((l["start_pipe_id"], l) for l in r["legs"])
+
+    def test_a_short_return_behind_two_fixtures_is_a_loop(self):
+        _r, legs = self._legs()
+        self.assertEqual(legs[30]["method"], water_recirc.METHOD_LOOP)
+        self.assertAlmostEqual(legs[30]["effective_length_ft"], 12.0)
+        self.assertAlmostEqual(legs[30]["gpm"], 0.5)
+
+    def test_the_longest_return_is_still_a_loop_and_flows_combine(self):
+        r, legs = self._legs()
+        self.assertEqual(legs[20]["method"], water_recirc.METHOD_LOOP)
+        self.assertAlmostEqual(legs[20]["effective_length_ft"], 160.0)
+        self.assertAlmostEqual(r["total_gpm"], legs[20]["gpm"] + 0.5)
+
+    def test_one_fixture_off_the_main_is_still_a_branch(self):
+        g = build_loop_and_branch()
+        water_graph.apply_return_system_types(g, [RETURN_TYPE])
+        legs = dict((l["start_pipe_id"], l)
+                    for l in water_recirc.analyze(g)["legs"])
+        self.assertEqual(legs[30]["method"], water_recirc.METHOD_BRANCH)
+
+
 class TestReturnSizing(unittest.TestCase):
 
     def setUp(self):

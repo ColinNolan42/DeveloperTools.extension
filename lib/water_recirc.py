@@ -20,6 +20,10 @@
 # combines with the others where it joins (Colin, 2026-10-13). Its effective
 # length is its own return run, from its last fixture to where it joins.
 #
+# A loop picks up one or more fixtures, a branch only ever one, and several
+# loops can run together (Colin, 2026-12-30). So a return behind fixtures piped
+# in series, the hot main running through each one, is always a LOOP.
+#
 # One circuit setter is assumed per return leg (a leg is each place a return
 # line starts). Walking back from the farthest leg toward the water heater the
 # flows add at every junction, the same way fixture units add on the supply.
@@ -122,7 +126,8 @@ def analyze(graph,
     # the one that starts after the last fixture. Every other leg joins it on
     # the way back. One whose own return run needs more than the circuit
     # setter minimum is a second wing and is a LOOP in its own right, measured
-    # to where it joins. The rest are BRANCHES.
+    # to where it joins. So is one that starts behind fixtures piped in
+    # series, however short it is. The rest are BRANCHES, one fixture each.
     longest = {}
     for leg in legs:
         best = longest.get(leg["last_pipe_id"])
@@ -133,8 +138,9 @@ def analyze(graph,
         if longest[leg["last_pipe_id"]] is leg:
             leg["method"] = METHOD_LOOP
             leg["effective_length_ft"] = leg["return_run_ft"]
-        elif heat_loss_gpm(leg["own_return_run_ft"], heat_loss_btu_per_100ft,
-                           delta_t_f) > float(min_gpm):
+        elif (heat_loss_gpm(leg["own_return_run_ft"], heat_loss_btu_per_100ft,
+                            delta_t_f) > float(min_gpm) or
+              _fixtures_in_series(graph, leg["start_element_id"])):
             leg["method"] = METHOD_LOOP
             leg["effective_length_ft"] = leg["own_return_run_ft"]
         else:
@@ -255,6 +261,25 @@ def _start_element(graph, adjacency, start_pipe_id):
             if hot in neighbour.parent_by_system:
                 return neighbour_id
     return None
+
+
+def _fixtures_in_series(graph, start_element_id):
+    """True when the hot supply runs through another fixture on its way to the
+    one this return starts at."""
+    if start_element_id is None:
+        return False
+    hot = shared_params.SYSTEM_DOMESTIC_HOT_WATER
+    seen = set([start_element_id])
+    current_id = graph.nodes[start_element_id].parent_by_system.get(hot)
+    while current_id in graph.nodes and current_id not in seen:
+        seen.add(current_id)
+        node = graph.nodes[current_id]
+        if node.kind == water_graph.KIND_FIXTURE:
+            return True
+        if node.kind == water_graph.KIND_HEATER:
+            return False
+        current_id = node.parent_by_system.get(hot)
+    return False
 
 
 def _supply_branch_length(graph, start_element_id):
