@@ -277,6 +277,8 @@ def build_water_network(origin_element, doc, upstream=None):
 
     visited_cold = set([origin_id])
     _walk(graph, doc, origin_id, cold, visited_cold)
+    if origin.kind == KIND_ORIGIN and not graph.origin_is_new_pipe:
+        _root_parallel_backflow(graph, cold)
     graph.log("COLD TREE: {} elements, {} fixtures, {} heaters".format(
         len(graph.nodes), len(graph.fixture_ids), len(graph.heater_ids)))
 
@@ -310,6 +312,121 @@ def build_water_network(origin_element, doc, upstream=None):
     graph.log("TRAVERSAL COMPLETE: {} elements, {} open ends, {} loop hits".format(
         len(graph.nodes), len(graph.open_ends), len(graph.loops)))
     return graph
+
+
+def _root_parallel_backflow(graph, cold):
+    """Lay the cold tree out one way when RPZs stand in parallel.
+
+    Two RPZs off one service close a ring: service, picked RPZ, main, other
+    RPZ. The walk goes round it from both ends, and Revit lists connectors in
+    an order that changes from read to read, so where the ends met, and with
+    it which pipes hung off which RPZ, changed from run to run (bench 4C,
+    2026-12-30). Here the tree is laid out again from the joints the walk
+    found: the building from the picked RPZ's outlet, then the service from
+    its inlet, never across the other RPZ. The other RPZ then always ends the
+    service side, with its outlet leg hanging off the main.
+
+    Only the layout changes, never which elements were found. Nothing is
+    touched unless another backflow preventer joins the service to the
+    building.
+    """
+    origin_id = graph.origin_id
+    others = set(nid for nid, node in graph.nodes.items()
+                 if nid != origin_id and _is_backflow_preventer(node))
+    if not others:
+        return
+
+    joints = {}
+    for nid, node in graph.nodes.items():
+        for child_id in node.children_by_system.get(cold, []):
+            joints.setdefault(nid, set()).add(child_id)
+            joints.setdefault(child_id, set()).add(nid)
+    for a, b, system in graph.loop_edges:
+        if system == cold:
+            joints.setdefault(a, set()).add(b)
+            joints.setdefault(b, set()).add(a)
+
+    def _spread(starts, closed):
+        """Every id reached from starts without entering closed."""
+        found = set()
+        stack = [nid for nid in starts if nid not in closed]
+        while stack:
+            nid = stack.pop()
+            if nid not in found:
+                found.add(nid)
+                stack.extend(joints.get(nid, set()) - closed - found)
+        return found
+
+    # With every RPZ taken out, the side of the picked one with no fixture
+    # and no water heater is the service, the rest is the building.
+    closed = others | set([origin_id])
+    service, building = set(), set()
+    for nid in joints.get(origin_id, set()):
+        side = _spread([nid], closed)
+        if any(graph.nodes[i].kind in (KIND_FIXTURE, KIND_HEATER)
+               for i in side):
+            building |= side
+        else:
+            service |= side
+    parallel = set(nid for nid in others
+                   if joints.get(nid, set()) & service and
+                   joints.get(nid, set()) & building)
+    if not parallel:
+        return
+
+    old_edges = [e for e in graph.loop_edges if e[2] == cold]
+    in_tree = set([origin_id])
+    parent = {}
+
+    def _lay(first, blocked, ends):
+        """Breadth first from the picked RPZ into `first`. blocked is never
+        entered, and nothing is laid past an element in ends."""
+        queue = []
+        for nid in sorted(first):
+            in_tree.add(nid)
+            parent[nid] = origin_id
+            queue.append(nid)
+        while queue:
+            current = queue.pop(0)
+            if current in ends:
+                continue
+            for nid in sorted(joints.get(current, set())):
+                if nid not in in_tree and nid not in blocked:
+                    in_tree.add(nid)
+                    parent[nid] = current
+                    queue.append(nid)
+
+    near = joints.get(origin_id, set())
+    _lay(near & building, parallel | service, set())
+    _lay(near - in_tree, set(), parallel)
+
+    missed = set(joints) - in_tree
+    if missed:
+        graph.log("PARALLEL BACKFLOW: {} element(s) could not be laid out "
+                  "again, the walk's own layout is kept: {}".format(
+                      len(missed), sorted(missed)[:10]))
+        return
+
+    for nid in joints:
+        graph.nodes[nid].children_by_system[cold] = []
+        graph.nodes[nid].parent_by_system.pop(cold, None)
+    for nid in sorted(parent):
+        graph.nodes[nid].parent_by_system[cold] = parent[nid]
+        graph.nodes[parent[nid]].children_by_system[cold].append(nid)
+
+    # The joints left out of the tree close the loops, noted from both ends
+    # as the walk does.
+    for a, b, _system in old_edges:
+        graph.loops.remove(b)
+    graph.loop_edges = [e for e in graph.loop_edges if e[2] != cold]
+    for a in sorted(joints):
+        for b in sorted(joints[a]):
+            if parent.get(a) != b and parent.get(b) != a:
+                graph.loop_edges.append((a, b, cold))
+                graph.loops.append(b)
+    graph.log("PARALLEL BACKFLOW: {} stand(s) between the service and the "
+              "building with the picked {}. Building laid out from the "
+              "picked one's outlet.".format(sorted(parallel), origin_id))
 
 
 def _mark_upstream_service(graph, cold):
