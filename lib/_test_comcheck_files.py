@@ -111,6 +111,47 @@ class TestFolder(unittest.TestCase):
         self.assertIsNone(cf.remove_old(saved, 'G:\\x\\' + old))
         self.assertEqual(sorted(os.listdir(self.folder)), sorted(keep + [now]))
 
+    def test_another_jobs_report_is_never_deleted(self):
+        # a model copied from an old job still holds that job's pages
+        for old, new in (
+                (cf.report_name('2026-01-05', 'Old Job', ALL),
+                 cf.report_name(DAY, 'New Job', ['mechanical'])),
+                (cf.report_name('2026-01-05', 'Cafe', ALL),
+                 cf.report_name(DAY, 'Cafe', ['mechanical']))):
+            path = os.path.join(self.folder, old)
+            with open(path, 'wb') as f:
+                f.write(b'x')
+            saved = cf.save_report(b'new', self.folder, new)
+            self.assertIn('Kept: ' + old, cf.remove_old(saved, path))
+            self.assertTrue(os.path.isfile(path))
+
+    def test_more_sections_still_replace_the_older_report(self):
+        old = cf.report_name('2026-01-05', 'Cafe', ['mechanical'])
+        with open(os.path.join(self.folder, old), 'wb') as f:
+            f.write(b'x')
+        saved = cf.save_report(b'new', self.folder,
+                               cf.report_name(DAY, 'Cafe', ALL))
+        self.assertEqual(cf.remove_old(saved, old), 'Replaced: ' + old)
+
+    def test_a_dropped_drive_keeps_the_report_that_was_there(self):
+        path = cf.save_report(b'one', self.folder, 'a.pdf')['path']
+        real = os.rename, os.remove
+
+        def fail(*_args):
+            raise OSError('drive gone')
+
+        for name in ('rename', 'remove'):
+            setattr(os, name, fail)
+            try:
+                self.assertRaises(comcheck_web.ComcheckError, cf.save_report,
+                                  b'two', self.folder, 'a.pdf')
+            finally:
+                os.rename, os.remove = real
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), b'one')
+        cf.save_report(b'three', self.folder, 'a.pdf')
+        self.assertEqual(sorted(os.listdir(self.folder)), ['a.pdf', 'working'])
+
 
 class TestWrongSet(unittest.TestCase):
 

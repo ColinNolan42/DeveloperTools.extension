@@ -257,11 +257,14 @@ def load_projects(typed_token):
     list to show, and the message says why."""
     try:
         if typed_token is not None:
-            comcheck_web.save_token(typed_token)
-        token = comcheck_web.read_token()
+            token = comcheck_web.clean_token(typed_token)
+        else:
+            token = comcheck_web.read_token()
         if token is None:
-            return None, "Enter your COMcheck access token to see your projects."
+            return None, "Enter the RJA COMcheck access token to see the projects."
         projects = comcheck_web.list_projects(token)
+        if typed_token is not None:     # only one COMcheck takes is saved
+            comcheck_web.save_token(token)
     except comcheck_web.TokenError as ex:
         return None, str(ex)
     except comcheck_web.ComcheckError as ex:

@@ -384,12 +384,36 @@ class TestButton(unittest.TestCase):
         self.assertEqual(self.files(), [
             TODAY + ' - Cafe - COMCHECK MECH.pdf', name])
 
-    def test_a_renamed_project_still_replaces_its_own_pdf(self):
+    def test_another_project_never_deletes_the_older_pdf(self):
+        # the same whether the project was renamed or the model was copied
         self.press(1)
-        self.press(1, update=0, project={'id': 1, 'name': 'Cafe Phase 2'},
-                   sections=['envelope', 'mechanical'])
+        message, _data = self.press(
+            1, update=0, project={'id': 1, 'name': 'Cafe Phase 2'},
+            sections=['envelope', 'mechanical'])
         self.assertEqual(self.files(), [
+            TODAY + ' - Cafe - COMCHECK MECH.pdf',
             TODAY + ' - Cafe Phase 2 - COMCHECK ENV MECH.pdf'])
+        self.assertIn('Kept: ', message)
+
+    def test_a_token_comcheck_refuses_is_not_saved(self):
+        import comcheck_web
+        _message, data = self.press(1)
+        saved = []
+        kept = comcheck_web.list_projects, comcheck_web.save_token
+        comcheck_web.save_token = saved.append
+
+        def refuse(_token):
+            raise comcheck_web.TokenError('refused')
+
+        try:
+            comcheck_web.list_projects = refuse
+            self.assertEqual(data['load']('x' * 40), (None, 'refused'))
+            self.assertEqual(saved, [])
+            comcheck_web.list_projects = lambda _token: [{'name': 'Cafe'}]
+            self.assertEqual(data['load'](' ' + 'x' * 40)[0], [{'name': 'Cafe'}])
+            self.assertEqual(saved, ['x' * 40])
+        finally:
+            comcheck_web.list_projects, comcheck_web.save_token = kept
 
     def test_same_day_update_writes_over_the_pdf(self):
         self.press(1)

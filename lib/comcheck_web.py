@@ -28,8 +28,9 @@ SECTIONS = [
     ('mechanical', 'Mechanical'),
 ]
 
-TOKEN_HELP = ('Generate one on COMcheck Web: your username, Settings, '
-              'Developer Setting.')
+# RJA shares one COMcheck account, and a new token stops the one in use.
+TOKEN_HELP = ('Ask Colin Nolan for the RJA token. Do not generate a new one on '
+              'COMcheck Web: that stops the tool for everyone else.')
 
 
 class ComcheckError(Exception):
@@ -218,8 +219,8 @@ def _call(method, path, token, body=None, send=None):
     # A bad token and a project you cannot open both answer 403; only the
     # project list tells them apart.
     if status == 401 or (status == 403 and path == '/projects'):
-        raise TokenError('COMcheck refused the saved token. It was replaced '
-                         'or deleted. ' + TOKEN_HELP)
+        raise TokenError('COMcheck refused the token. It was mistyped, '
+                         'replaced or deleted. ' + TOKEN_HELP)
     if status == 403:
         raise ComcheckError('COMcheck would not open that project. It was '
                             'deleted, or this account has no access to it.')

@@ -126,14 +126,29 @@ def save_report(pdf, folder, name):
     if fault:
         raise comcheck_web.ComcheckError(fault)
     path = os.path.join(folder, name)
-    before = None
+    # Written beside it first, so a dropped connection to the shared drive
+    # never leaves a half written report in place of a good one.
+    part = path + '.part'
+    before, removed = None, False
     try:
         if os.path.exists(path):
             with open(path, 'rb') as f:
                 before = f.read()
-        with open(path, 'wb') as f:
+        with open(part, 'wb') as f:
             f.write(pdf)
+        if before is not None:
+            os.remove(path)
+            removed = True
+        os.rename(part, path)
     except (IOError, OSError):
+        try:
+            if removed:
+                with open(path, 'wb') as f:
+                    f.write(before)
+            if os.path.exists(part):
+                os.remove(part)
+        except (IOError, OSError):
+            pass    # the drive is gone; the message below names the file
         raise comcheck_web.ComcheckError(
             '%s could not be saved. If it is open in Bluebeam or another '
             'program, close it and run again.' % path)
@@ -158,14 +173,20 @@ def remove_old(saved, old_path):
     """Delete the PDF the updated pages came from, now that the new date is
     saved and on the sheets. Returns None, or a note for the user.
 
-    Only a file this tool named: a PDF someone downloaded or named by hand is
-    left alone."""
+    Only a file this tool named, for the same project, whose sections are all
+    in the new report. A model copied from an old job still holds that job's
+    pages, and its filed report shall never be deleted by the new job."""
     folder, current = os.path.split(saved['path'])
     old = re.split(r'[\\/]', old_path or '')[-1]
     path = os.path.join(folder, old)
-    if (old.lower() == current.lower() or read_report_name(old)[0] is None
+    project, sections = read_report_name(old)
+    if (old.lower() == current.lower() or project is None
             or not os.path.isfile(path)):
         return None
+    new_project, new_sections = read_report_name(current)
+    if project != new_project or not set(sections) <= set(new_sections or []):
+        return ('Kept: %s. It has another project name or more sections than '
+                'the new report. Delete it by hand if it is not needed.' % old)
     try:
         os.remove(path)
     except (IOError, OSError):

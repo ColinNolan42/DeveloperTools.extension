@@ -1509,8 +1509,8 @@ _COMCHECK_BODY = (
     ' Style="{DynamicResource RjaSecondaryButton}"/>'
     '<PasswordBox x:Name="pb_token" MinHeight="24"'
     ' VerticalContentAlignment="Center"/></DockPanel>' +
-    _hint('Generate one on COMcheck Web: your username, Settings, Developer '
-          'Setting. It is saved encrypted for your Windows login only.') +
+    _hint(comcheck_web.TOKEN_HELP + ' It is saved encrypted for your Windows '
+          'login only.') +
     '</StackPanel>'
     '<TextBlock Text="Sections to include" FontWeight="SemiBold"'
     ' Margin="0,10,0,2"/>'
@@ -1644,6 +1644,7 @@ def show_comcheck_dialog(title, data, use_theme=True):
         if project is not None and project in state['shown']:
             lst.SelectedIndex = state['shown'].index(project)
             lst.ScrollIntoView(lst.SelectedItem)
+        on_project()
 
     def load(token=None):
         projects, message = data['load'](token)
@@ -1685,6 +1686,17 @@ def show_comcheck_dialog(title, data, use_theme=True):
             box.IsChecked = True
         pick_placed_project()
 
+    def on_project():
+        # The placed pages can be from the job this model was copied from:
+        # another project never keeps that job's folder.
+        if lst.SelectedIndex < 0 or cb_sets.SelectedIndex < 0:
+            return
+        folder = data['sets'][cb_sets.SelectedIndex]['folder']
+        project = state['shown'][lst.SelectedIndex]
+        if folder and tb_folder.Text == folder and data['match'](
+                [project], cb_sets.SelectedIndex) is None:
+            tb_folder.Text = ''
+
     def on_token():
         show_if(pnl_token, pnl_token.Visibility != Visibility.Visible)
 
@@ -1711,6 +1723,7 @@ def show_comcheck_dialog(title, data, use_theme=True):
     rb_web.Checked += guarded(on_source)
     rb_file.Checked += guarded(on_source)
     tb_search.TextChanged += guarded(fill_list)
+    lst.SelectionChanged += guarded(on_project)
     _named(win, 'btn_token').Click += guarded(on_token)
     _named(win, 'btn_save_token').Click += guarded(on_save_token)
     _named(win, 'btn_folder').Click += guarded(on_folder)
