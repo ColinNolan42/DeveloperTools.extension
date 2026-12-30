@@ -1,10 +1,13 @@
 # encoding: utf-8
 # COMCHECK PDF PLACER - pyRevit Script
 # Place COMcheck PDF pages on Revit sheets in a 4x2 grid. The PDF comes from
-# COMcheck Web (lib/comcheck_web.py) or from a file already downloaded.
+# COMcheck Web (lib/comcheck_web.py) or from a file already downloaded. An
+# update swaps the pages already on sheets (lib/comcheck_sheets.py).
 
 import os
 import re
+import shutil
+import tempfile
 import clr
 clr.AddReference('RevitAPI')
 clr.AddReference('RevitAPIUI')
@@ -15,7 +18,9 @@ from pyrevit import forms, revit, script
 import System
 from System import Array
 
+import comcheck_sheets
 import comcheck_web
+import revit_helpers
 import ui_helpers
 
 TITLE = "Place COMcheck"
@@ -265,9 +270,53 @@ def load_projects(typed_token):
     return projects, "{} projects, last updated first.".format(len(projects))
 
 
+temp_folder = None
+
+
+def clear_temp():
+    if temp_folder:
+        shutil.rmtree(temp_folder, ignore_errors=True)
+        if os.path.isdir(temp_folder):
+            notes.append("The temporary PDF could not be deleted: {}".format(
+                temp_folder))
+
+
 def stop(message):
     ui_helpers.rja_alert(TITLE, message, "error")
     script.exit()
+
+
+def sheet_size_of(sheet):
+    """The LAYOUT_DEFAULTS name nearest the title block width, or None."""
+    for block in FilteredElementCollector(doc, sheet.Id)\
+            .OfCategory(BuiltInCategory.OST_TitleBlocks)\
+            .WhereElementIsNotElementType():
+        width = block.get_Parameter(BuiltInParameter.SHEET_WIDTH)
+        if width and width.AsDouble() > 0:
+            return min(LAYOUT_DEFAULTS, key=lambda name: abs(
+                LAYOUT_DEFAULTS[name]['sheet_w'] - width.AsDouble()))
+    return None
+
+
+def placed_pages():
+    """Every image on a sheet, as comcheck_sheets.find_sets wants it."""
+    rows = []
+    for image in FilteredElementCollector(doc).OfClass(ImageInstance):
+        sheet = doc.GetElement(image.OwnerViewId)
+        image_type = doc.GetElement(image.GetTypeId())
+        if not isinstance(sheet, ViewSheet) or image_type is None:
+            continue
+        rows.append({'path': image_type.Path, 'page': image_type.PageNumber,
+                     'sheet': sheet.SheetNumber, 'sheet_name': sheet.Name,
+                     'image': image, 'type': image_type, 'view': sheet})
+    return rows
+
+
+placed_sets = comcheck_sheets.find_sets(placed_pages())
+
+
+def view_of(found, number):
+    return [row['view'] for row in found['rows'] if row['sheet'] == number][0]
 
 
 # 3. Settings
@@ -278,48 +327,48 @@ values = ui_helpers.show_comcheck_dialog(TITLE, {
     'load': load_projects,
     'filter': comcheck_web.filter_projects,
     'label': comcheck_web.project_label,
+    'sets': [{'label': comcheck_sheets.set_label(found),
+              'size': sheet_size_of(view_of(found, found['sheets'][0])),
+              'sections': comcheck_sheets.read_report_name(found['path'])[1]}
+             for found in placed_sets],
+    'match': lambda projects, index: comcheck_sheets.match_project(
+        projects, placed_sets[index]['path']),
 }, show_plain_form)
 if not values:
     script.exit()
 
-# Sheet prefix
-sheet_prefix = values.get('sheet_prefix', '')
-if not sheet_prefix:
-    script.exit()
-sheet_prefix = sheet_prefix.upper().strip()
+updating = None     # the set being updated, or None for new sheets
+if values.get('update') is not None:
+    updating = placed_sets[values['update']]
 
-# Sheet number
-sheet_number_input = values.get('sheet_number', '')
-if not sheet_number_input:
-    script.exit()
-sheet_number_input = sheet_number_input.strip()
+if updating:
+    first_number = comcheck_sheets.next_number(updating['sheets'][-1])
+else:
+    first_number = (values['sheet_prefix'].strip().upper()
+                    + values['sheet_number'].strip())
+    if comcheck_sheets.next_number(first_number) is None:
+        stop("The sheet number shall end in a number, like 04, 0.4 or 005.")
 
-# Parse the last number in the input so we can increment it
-# Examples: 0.4 -> last number is 4, 04 -> last number is 4, 005 -> last number is 5
-last_num_match = re.search(r'(\d+)$', sheet_number_input)
-if not last_num_match:
-    forms.alert("Could not parse sheet number. Please enter a number like 04, 0.4, or 005", exitscript=True)
-
-last_num_str   = last_num_match.group(1)          # e.g. "4" from "0.4"
-last_num_int   = int(last_num_str)                 # e.g. 4
-last_num_pad   = len(last_num_str)                 # e.g. 1
-prefix_part    = sheet_number_input[:last_num_match.start()]  # e.g. "0." from "0.4"
 
 def make_sheet_number(idx):
-    # Increment only the last number, preserve everything before it
-    new_num = str(last_num_int + idx).zfill(last_num_pad)
-    return "{}{}{}".format(sheet_prefix, prefix_part, new_num)
+    return comcheck_sheets.next_number(first_number, idx)
 
 # Sheet name always defaults to COMCHECK
 sheet_name = "COMCHECK"
 
-# Titleblock
-selected_tb_name = values.get('titleblock')
-if not selected_tb_name or selected_tb_name not in tb_dict:
-    script.exit()
-
-selected_tb = tb_dict[selected_tb_name]
-tb_id = selected_tb.Id
+# Titleblock: an update adds sheets like the ones it has
+if updating:
+    tb_id = None
+    for block in FilteredElementCollector(
+            doc, view_of(updating, updating['sheets'][-1]).Id)\
+            .OfCategory(BuiltInCategory.OST_TitleBlocks)\
+            .WhereElementIsNotElementType():
+        tb_id = block.GetTypeId()
+else:
+    selected_tb_name = values.get('titleblock')
+    if not selected_tb_name or selected_tb_name not in tb_dict:
+        script.exit()
+    tb_id = tb_dict[selected_tb_name].Id
 
 # Sheet size
 sheet_size = values.get('sheet_size')
@@ -366,7 +415,7 @@ existing_sheet_numbers = set(
 # use stops the run before a report is made and saved.
 notes = []
 if values['source'] == 'web':
-    if make_sheet_number(0) in existing_sheet_numbers:
+    if not updating and make_sheet_number(0) in existing_sheet_numbers:
         stop("Sheet {} already exists in this project. Nothing was downloaded "
              "or placed. Use a different sheet number.".format(
                  make_sheet_number(0)))
@@ -377,9 +426,19 @@ if values['source'] == 'web':
         report = comcheck_web.get_report(
             comcheck_web.read_token(), values['project']['id'],
             values['sections'])
-        pdf_path = comcheck_web.save_pdf(
-            report['pdf'], values['save_folder'],
-            'COMcheck - ' + values['project']['name'])
+        file_name = comcheck_sheets.report_name(values['project']['name'],
+                                                values['sections'])
+        if values['save_folder']:
+            pdf_path = comcheck_web.save_pdf(report['pdf'],
+                                             values['save_folder'], file_name)
+            notes.append("PDF saved: {}".format(pdf_path))
+        else:
+            # Revit reads the pages from a file. The pages are imported, not
+            # linked, so the file can go once they are placed.
+            temp_folder = tempfile.mkdtemp()
+            pdf_path = comcheck_web.save_pdf(report['pdf'], temp_folder,
+                                             file_name)
+            notes.append("No PDF copy was kept.")
     except comcheck_web.ComcheckError as ex:
         failed = str(ex)
     except Exception as ex:
@@ -387,8 +446,8 @@ if values['source'] == 'web':
     finally:
         Mouse.OverrideCursor = None
     if failed:
-        stop(failed + "\n\nNothing was placed.")
-    notes.append("PDF saved: {}".format(pdf_path))
+        clear_temp()
+        stop("\n\n".join([failed, "Nothing was placed."] + notes))
     notes.extend(report['warnings'])
 else:
     pdf_path = values['pdf_path']
@@ -405,12 +464,10 @@ page_count = _override_int('page_count', None)
 if not page_count:
     page_count = detect_pdf_page_count(pdf_bytes)
     if not page_count:
-        forms.alert(
-            "Could not auto-detect the page count from this PDF.\n"
-            "Please enter a value in the 'Page Count Override' field and rerun."
-            + "".join("\n\n" + note for note in notes),
-            exitscript=True
-        )
+        clear_temp()
+        stop("\n\n".join(["The page count could not be read from this PDF. "
+                          "Enter it under Advanced layout and run again."]
+                         + notes))
 
 # Auto calculate cell sizes
 available_w = sheet_w - MARGIN_LEFT - MARGIN_RIGHT - (GAP_COL * (COLS - 1))
@@ -422,77 +479,165 @@ CELL_H = available_h / ROWS
 SHEET_ORIGIN_X = MARGIN_LEFT
 SHEET_ORIGIN_Y = sheet_h - MARGIN_TOP
 
-# 5. Calculate Sheet Count
-num_sheets = (page_count + PAGES_PER_SHEET - 1) // PAGES_PER_SHEET
+# 5. What goes where
+def slot_of(image):
+    """The grid slot an image sits in, or None when it is off the grid."""
+    center = image.GetLocation(BoxPlacement.Center)
+    return comcheck_sheets.slot_at(
+        (center.X - SHEET_ORIGIN_X) / (CELL_W + GAP_COL),
+        (SHEET_ORIGIN_Y - center.Y) / (CELL_H + GAP_ROW), COLS, ROWS)
+
+
+if updating:
+    for placed in updating['rows']:
+        placed['slot'] = slot_of(placed['image'])
+    plan = comcheck_sheets.plan_update(updating, page_count, PAGES_PER_SHEET)
+else:
+    plan = {'swap': [], 'remove': [], 'emptied': [],
+            'add': [(page, (page - 1) // PAGES_PER_SHEET,
+                     (page - 1) % PAGES_PER_SHEET)
+                    for page in range(1, page_count + 1)],
+            'new_sheets': (page_count + PAGES_PER_SHEET - 1) // PAGES_PER_SHEET}
 
 # Check for sheet number collisions before starting the transaction
-proposed_sheet_numbers = [make_sheet_number(idx) for idx in range(num_sheets)]
-conflicts = [n for n in proposed_sheet_numbers if n in existing_sheet_numbers]
+new_numbers = [make_sheet_number(idx) if first_number else None
+               for idx in range(plan['new_sheets'])]
+conflicts = [n for n in new_numbers if n in existing_sheet_numbers]
+problem = None
 if conflicts:
-    forms.alert(
-        "The following sheet number(s) already exist in this project:\n{}\n\n"
-        "Please rerun with a different Sheet Number and try again.".format(
-            ", ".join(conflicts)
-        ) + "".join("\n\n" + note for note in notes),
-        exitscript=True
-    )
+    problem = "Sheet {} already exists in this project.".format(
+        ", ".join(conflicts))
+elif None in new_numbers:
+    problem = ("The report needs another sheet, and {} does not end in a "
+               "number to count up from.".format(updating['sheets'][-1]))
+elif new_numbers and tb_id is None:
+    problem = ("The report needs another sheet, and {} has no title block to "
+               "copy.".format(updating['sheets'][-1]))
+if problem:
+    clear_temp()
+    stop("\n\n".join([problem + " Nothing was placed or changed."] + notes))
 
-# Pre-compute values that are constant across every page/sheet so the loop
-# below only does per-page work (img_opts construction + the unavoidable
-# ImageType.Create rasterization call).
-if revit_version >= 2021:
-    ctor_args = Array[System.Object]([pdf_path, False, ImageTypeSource.Import])
-else:
-    ctor_args = Array[System.Object]([pdf_path])
 
-place_opts = ImagePlacementOptions()
-place_opts.PlacementPoint = BoxPlacement.TopLeft
+def image_options(page):
+    # ImageTypeOptions cannot be reused, so a fresh one is made for each page.
+    if revit_version >= 2021:
+        args = Array[System.Object]([pdf_path, False, ImageTypeSource.Import])
+    else:
+        args = Array[System.Object]([pdf_path])
+    options = ctor.Invoke(args)
+    options.PageNumber = page
+    options.Resolution = RESOLUTION
+    return options
 
-img_w, img_h = fit_dimensions(CELL_W * IMAGE_SCALE, CELL_H * IMAGE_SCALE, PAGE_W, PAGE_H)
 
-# 6. Create Sheets and Place Pages
-with revit.Transaction("Place Comcheck PDF Pages"):
-    for sheet_idx in range(num_sheets):
+def size_image(image, box_w, box_h):
+    """Size an image to its page inside a box."""
+    img_w, img_h = fit_dimensions(box_w, box_h, PAGE_W, PAGE_H)
+    image.Width = img_w
+    image.Height = img_h
 
-        sheet = ViewSheet.Create(doc, tb_id)
 
-        sheet.SheetNumber = make_sheet_number(sheet_idx)
+def swap_page(page):
+    """Load the new page into the image already on the sheet."""
+    # Read every spot first: reloading a type resizes all of its images.
+    spots, types = [], {}
+    for row in updating['rows']:
+        if row['page'] != page:
+            continue
+        image = row['image']
+        spots.append((image, image.GetLocation(BoxPlacement.TopLeft),
+                      image.Width, image.Height))
+        types[revit_helpers.eid_int(row['type'].Id)] = row['type']
+    for image_type in types.values():
+        image_type.ReloadFrom(image_options(page))
+    for image, corner, box_w, box_h in spots:
+        size_image(image, box_w, box_h)
+        image.SetLocation(corner, BoxPlacement.TopLeft)
+
+
+def add_page(page, sheet, slot):
+    col = slot % COLS
+    row = slot // COLS
+    corner = XYZ(SHEET_ORIGIN_X + col * (CELL_W + GAP_COL),
+                 SHEET_ORIGIN_Y - row * (CELL_H + GAP_ROW), 0)
+    place_opts = ImagePlacementOptions()
+    place_opts.PlacementPoint = BoxPlacement.TopLeft
+    place_opts.Location = corner
+    image_type = ImageType.Create(doc, image_options(page))
+    image = ImageInstance.Create(doc, sheet, image_type.Id, place_opts)
+    # Not moved after sizing: the sheet margins were set by eye this way.
+    size_image(image, CELL_W * IMAGE_SCALE, CELL_H * IMAGE_SCALE)
+
+
+def add_sheet(number):
+    sheet = ViewSheet.Create(doc, tb_id)
+    sheet.SheetNumber = number
+    comments = sheet.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
+    if not updating:
         sheet.Name = sheet_name
+        if comments:
+            comments.Set("MECHANICAL")
+        return sheet
+    # On an update, like the last sheet of the set, browser folder included.
+    source = view_of(updating, updating['sheets'][-1])
+    sheet.Name = source.Name
+    old = source.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
+    if comments and old:
+        comments.Set(old.AsString() or "")
+    fault = revit_helpers.file_like_source_sheet(doc, sheet, source)
+    if fault:
+        notes.append("Sheet {} could not be filed in the sheet browser: "
+                     "{}".format(number, fault))
+    return sheet
 
-        comments_param = sheet.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
-        if comments_param:
-            comments_param.Set("MECHANICAL")
 
-        start_page = sheet_idx * PAGES_PER_SHEET
-        end_page = min(start_page + PAGES_PER_SHEET, page_count)
+def write_pages():
+    sheets = [view_of(updating, n) for n in updating['sheets']] if updating \
+        else []
+    for page in plan['swap']:
+        swap_page(page)
+    # The type goes with its image, or Manage Images keeps the old page.
+    gone = {}
+    for row in (updating['rows'] if updating else []):
+        if row['page'] in plan['remove']:
+            gone[revit_helpers.eid_int(row['type'].Id)] = row['type'].Id
+    for type_id in gone.values():
+        doc.Delete(type_id)
+    sheets.extend([add_sheet(number) for number in new_numbers])
+    for page, index, slot in plan['add']:
+        add_page(page, sheets[index], slot)
 
-        for i, page_num in enumerate(range(start_page, end_page)):
-            col = i % COLS
-            row = i // COLS
 
-            x = SHEET_ORIGIN_X + col * (CELL_W + GAP_COL)
-            y = SHEET_ORIGIN_Y - row * (CELL_H + GAP_ROW)
-            origin = XYZ(x, y, 0)
+# 6. Write it, all or nothing, as one undo
+from System.Windows.Input import Cursors, Mouse
+Mouse.OverrideCursor = Cursors.Wait
+try:
+    error = revit_helpers.run_in_transaction(
+        doc, "Update COMcheck Pages" if updating else "Place COMcheck Pages",
+        write_pages)
+finally:
+    Mouse.OverrideCursor = None
+clear_temp()
+if error is not None:
+    stop("\n\n".join(["Revit could not {} the pages, so nothing was changed: "
+                      "{}".format("update" if updating else "place", error)]
+                     + notes))
 
-            # ImageTypeOptions cannot be reused across ImageType.Create calls,
-            # so a fresh instance is still required per page - but the ctor
-            # args array and ImagePlacementOptions are now shared.
-            img_opts = ctor.Invoke(ctor_args)
-            img_opts.PageNumber = page_num + 1
-            img_opts.Resolution = RESOLUTION
-
-            img_type = ImageType.Create(doc, img_opts)
-
-            place_opts.Location = origin
-            img_instance = ImageInstance.Create(doc, sheet, img_type.Id, place_opts)
-            img_instance.Width = img_w
-            img_instance.Height = img_h
-
-ui_helpers.rja_alert(
-    TITLE,
-    "\n\n".join(["{} sheet(s) created: {} to {}, {}, {} pages.".format(
-        num_sheets,
-        make_sheet_number(0),
-        make_sheet_number(num_sheets - 1),
-        sheet_size,
-        page_count)] + notes))
+done = []
+if updating:
+    done.append("{} page(s) updated on {}.".format(
+        len(plan['swap']), ", ".join(updating['sheets'])))
+    if plan['add']:
+        done.append("{} page(s) added.".format(len(plan['add'])))
+    if plan['remove']:
+        done.append("{} page(s) no longer in the report were removed.".format(
+            len(plan['remove'])))
+    if plan['emptied']:
+        done.append("No COMcheck pages are left on {}. Delete the sheet if it "
+                    "is not needed.".format(", ".join(plan['emptied'])))
+if new_numbers:
+    done.append("{} new sheet(s): {}.".format(
+        len(new_numbers), ", ".join(new_numbers)))
+if not updating:
+    done.append("{} page(s) placed.".format(page_count))
+ui_helpers.rja_alert(TITLE, "\n\n".join([" ".join(done)] + notes))

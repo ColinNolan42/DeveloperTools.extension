@@ -1521,9 +1521,10 @@ _COMCHECK_BODY = (
     ' IsChecked="True" Margin="0,3,16,3"/>'
     '<CheckBox x:Name="cb_mechanical" Content="Mechanical" IsChecked="True"'
     ' Margin="0,3,0,3"/></WrapPanel>' +
-    _browse_row('Save the PDF in', 'tb_folder', 'btn_folder', 8) +
-    _hint('Mark a report as the final submission on COMcheck Web. This tool '
-          'only reads the project.', '0,0,0,0') +
+    _browse_row('Keep a copy in', 'tb_folder', 'btn_folder', 8) +
+    _hint('Optional. Left blank, no PDF is kept; the pages are stored in the '
+          'model. Mark a report as the final submission on COMcheck Web. This '
+          'tool only reads the project.', '0,0,0,0') +
     '</StackPanel></Border>'
     '<RadioButton x:Name="rb_file" GroupName="cc_source"'
     ' Content="PDF file already downloaded"/>'
@@ -1532,6 +1533,17 @@ _COMCHECK_BODY = (
     _browse_row('PDF file', 'tb_pdf', 'btn_pdf') + '</Border>' +
 
     _section('Sheets') +
+    '<StackPanel x:Name="pnl_mode" Margin="0,0,0,8">'
+    '<RadioButton x:Name="rb_update" GroupName="cc_mode"'
+    ' Content="Update COMcheck pages already on sheets"/>'
+    '<StackPanel x:Name="pnl_update" Margin="20,6,0,6">'
+    '<ComboBox x:Name="cb_sets"/>' +
+    _hint('Swaps each page where it sits. Sheet numbers, title blocks and '
+          'revisions stay. Extra pages are added after the last one.') +
+    '</StackPanel>'
+    '<RadioButton x:Name="rb_new" GroupName="cc_mode" IsChecked="True"'
+    ' Content="Place on new sheets"/></StackPanel>'
+    '<StackPanel x:Name="pnl_new">' +
     _labelled('Sheet prefix', '<TextBox x:Name="tb_prefix" Grid.Column="1"'
               ' Text="M" Width="90" HorizontalAlignment="Left"/>') +
     _labelled('First sheet number', '<TextBox x:Name="tb_number"'
@@ -1541,6 +1553,7 @@ _COMCHECK_BODY = (
               ' by one for each sheet."/>') +
     _labelled('Title block', '<ComboBox x:Name="cb_titleblock"'
               ' Grid.Column="1"/>') +
+    '</StackPanel>' +
     _labelled('Sheet size', '<ComboBox x:Name="cb_size" Grid.Column="1"'
               ' Width="90" HorizontalAlignment="Left"/>') +
     '<Expander x:Name="exp_layout" Header="Advanced layout"'
@@ -1562,7 +1575,9 @@ def show_comcheck_dialog(title, data, use_theme=True):
     data: titleblocks [name], sizes {name: layout defaults}, resolution,
           load(token or None) -> (projects, message), where a token given is
           saved first and projects is None when there is no list to show,
-          filter(projects, text), label(project).
+          filter(projects, text), label(project),
+          sets [{label, size, sections}] already on sheets, and
+          match(projects, set index) -> the project they came from or None.
     """
     import os
     import re
@@ -1571,7 +1586,7 @@ def show_comcheck_dialog(title, data, use_theme=True):
     from System.Windows.Controls import ListBoxItem
 
     win = _build_window(title, 'Place COMcheck',
-                        'Puts the COMcheck report on new sheets.',
+                        'Puts the COMcheck report on sheets, or updates it.',
                         _COMCHECK_BODY, use_theme, width=600)
     rb_web = _named(win, 'rb_web')
     rb_file = _named(win, 'rb_file')
@@ -1594,6 +1609,9 @@ def show_comcheck_dialog(title, data, use_theme=True):
     layout = [(key, label, _named(win, 'tb_' + key))
               for key, label in COMCHECK_LAYOUT]
     _named(win, 'btn_ok').Content = 'Place Sheets'
+    rb_update = _named(win, 'rb_update')
+    rb_new = _named(win, 'rb_new')
+    cb_sets = _named(win, 'cb_sets')
 
     state = {'projects': [], 'shown': []}
 
@@ -1611,12 +1629,28 @@ def show_comcheck_dialog(title, data, use_theme=True):
         if len(state['shown']) == 1:
             lst.SelectedIndex = 0
 
+    def pick_placed_project():
+        """Select the project and sections the placed pages came from."""
+        if not rb_update.IsChecked or cb_sets.SelectedIndex < 0:
+            return
+        chosen = data['sets'][cb_sets.SelectedIndex]
+        if chosen['size']:
+            cb_size.SelectedItem = chosen['size']
+        if chosen['sections']:
+            for key, box in checks:
+                box.IsChecked = key in chosen['sections']
+        project = data['match'](state['projects'], cb_sets.SelectedIndex)
+        if project is not None and project in state['shown']:
+            lst.SelectedIndex = state['shown'].index(project)
+            lst.ScrollIntoView(lst.SelectedItem)
+
     def load(token=None):
         projects, message = data['load'](token)
         state['projects'] = projects or []
         fill_list()
         tb_status.Text = message
         show_if(pnl_token, projects is None)
+        pick_placed_project()
 
     def guarded(action):
         # A handler fault would escape into ShowDialog and close the tool.
@@ -1630,6 +1664,21 @@ def show_comcheck_dialog(title, data, use_theme=True):
     def on_source():
         show_if(_named(win, 'pnl_web'), bool(rb_web.IsChecked))
         show_if(_named(win, 'pnl_file'), bool(rb_file.IsChecked))
+
+    def on_mode():
+        update = bool(rb_update.IsChecked)
+        show_if(_named(win, 'pnl_update'), update)
+        show_if(_named(win, 'pnl_new'), not update)
+        _named(win, 'btn_ok').Content = ('Update Sheets' if update
+                                         else 'Place Sheets')
+        pick_placed_project()
+
+    def on_set():
+        # Never carry one set's project over to another set's sheets.
+        lst.SelectedIndex = -1
+        for _key, box in checks:
+            box.IsChecked = True
+        pick_placed_project()
 
     def on_token():
         show_if(pnl_token, pnl_token.Visibility != Visibility.Visible)
@@ -1669,13 +1718,25 @@ def show_comcheck_dialog(title, data, use_theme=True):
     for name in sorted(data['sizes']):
         cb_size.Items.Add(name)
     cb_size.SelectedIndex = 0
+    for found in data['sets']:
+        cb_sets.Items.Add(found['label'])
+    rb_update.Checked += guarded(on_mode)
+    rb_new.Checked += guarded(on_mode)
+    cb_sets.SelectionChanged += guarded(on_set)
+    show_if(_named(win, 'pnl_mode'), bool(data['sets']))
+    show_if(_named(win, 'pnl_update'), False)
+    if data['sets']:
+        cb_sets.SelectedIndex = 0
+        rb_update.IsChecked = True
     # After the window is up, so a slow connection never hides the dialog.
     tb_status.Text = 'Loading your COMcheck projects...'
     win.ContentRendered += guarded(load)
 
     def collect(errors):
         web = bool(rb_web.IsChecked)
+        update = bool(rb_update.IsChecked)
         out = {'source': 'web' if web else 'file', 'project': None,
+               'update': cb_sets.SelectedIndex if update else None,
                'sections': [key for key, box in checks if box.IsChecked],
                'save_folder': tb_folder.Text.strip().strip('"'),
                'pdf_path': tb_pdf.Text.strip().strip('"'),
@@ -1691,14 +1752,15 @@ def show_comcheck_dialog(title, data, use_theme=True):
                 out['project'] = state['shown'][lst.SelectedIndex]
             if not out['sections']:
                 errors.append((None, 'Tick at least one report section.'))
-            if not os.path.isdir(out['save_folder']):
-                errors.append((tb_folder, 'Pick the folder to save the PDF '
-                                          'in.'))
+            if out['save_folder'] and not os.path.isdir(out['save_folder']):
+                errors.append((tb_folder, 'That folder was not found. Pick '
+                                          'another, or leave it blank.'))
         elif not os.path.isfile(out['pdf_path']):
             errors.append((tb_pdf, 'Pick the COMcheck PDF.'))
-        if not out['sheet_prefix']:
+        # On an update the sheets keep their own numbers.
+        if not update and not out['sheet_prefix']:
             errors.append((tb_prefix, 'Enter a sheet prefix.'))
-        if not re.search(r'\d$', out['sheet_number']):
+        if not update and not re.search(r'\d$', out['sheet_number']):
             errors.append((tb_number, 'The sheet number shall end in a '
                                       'number, like 04, 0.4 or 005.'))
         before = len(errors)
