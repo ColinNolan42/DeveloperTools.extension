@@ -41,7 +41,7 @@ ROUGHNESS_FT = 0.000005          # drawn copper tubing, 1.5 micron
 KINEMATIC_VISCOSITY_FT2_S = 1.217e-5   # water at 60 F
 WATER_TEMP_F = 60.0              # all water, hot included (conservative)
 G_FT_S2 = 32.174
-DEFAULT_START_PSI = 38.6         # RJA template: 60 street - 1.4 tap - 5 meter - 15 RPZ
+DEFAULT_START_PSI = 55.0         # after the RPZ, low end of the usual 55 to 60 (Colin, 2026-12-30)
 
 # 2024 IPC Table E103.3(6), page E-14. Equivalent length of tube, ft.
 # None is a dash in the table. Note a: soldered fittings; double for
