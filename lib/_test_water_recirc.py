@@ -289,36 +289,36 @@ class TestCircuitSetterFlows(unittest.TestCase):
         self.assertAlmostEqual(loop["gpm"], 0.8)
         self.assertEqual(loop["start_element_id"], 15)
 
-    def test_branch_length_is_main_to_fixture_and_takes_the_minimum(self):
+    def test_branch_length_is_its_whole_return_to_the_heater(self):
+        # Colin, 2026-12-30: 12 ft of its own + 90 + 10 ft of shared main
         branch = self.legs[30]
         self.assertEqual(branch["method"], water_recirc.METHOD_BRANCH)
-        # only pipe 12 (8 ft) lies between the main and the lavatory
-        self.assertAlmostEqual(branch["effective_length_ft"], 8.0)
-        self.assertAlmostEqual(branch["calc_gpm"], 0.04)
-        self.assertAlmostEqual(branch["gpm"], 0.5)
+        self.assertAlmostEqual(branch["effective_length_ft"], 112.0)
+        self.assertAlmostEqual(branch["calc_gpm"], 0.56)
+        self.assertAlmostEqual(branch["gpm"], 0.56)
         self.assertEqual(branch["start_element_id"], 13)
 
     def test_flows_add_at_the_junction_toward_the_heater(self):
         flow = self.r["pipe_gpm"]
         self.assertAlmostEqual(flow[20], 0.8)     # loop only
-        self.assertAlmostEqual(flow[30], 0.5)     # branch only
-        self.assertAlmostEqual(flow[22], 1.3)     # after they join
-        self.assertAlmostEqual(flow[24], 1.3)     # at the heater
+        self.assertAlmostEqual(flow[30], 0.56)    # branch only
+        self.assertAlmostEqual(flow[22], 1.36)    # after they join
+        self.assertAlmostEqual(flow[24], 1.36)    # at the heater
 
     def test_total_is_the_pump_flow(self):
-        self.assertAlmostEqual(self.r["total_gpm"], 1.3)
-        self.assertAlmostEqual(self.r["root_gpm"][1], 1.3)
+        self.assertAlmostEqual(self.r["total_gpm"], 1.36)
+        self.assertAlmostEqual(self.r["root_gpm"][1], 1.36)
 
     def test_loop_is_listed_first(self):
         self.assertEqual(self.r["legs"][0]["method"], water_recirc.METHOD_LOOP)
         self.assertEqual([l["number"] for l in self.r["legs"]], [1, 2])
 
-    def test_inputs_change_the_loop_but_not_the_minimum(self):
+    def test_inputs_change_every_leg_over_the_minimum(self):
         r = water_recirc.analyze(self.g, heat_loss_btu_per_100ft=5000,
                                  delta_t_f=10)
         legs = dict((l["start_pipe_id"], l) for l in r["legs"])
         self.assertAlmostEqual(legs[20]["gpm"], 1.6)
-        self.assertAlmostEqual(legs[30]["gpm"], 0.5)
+        self.assertAlmostEqual(legs[30]["gpm"], 1.12)
 
     def test_short_loop_takes_the_minimum(self):
         # 10 + 10 + 10 = 30 ft of loop return. The branch return is kept
@@ -353,28 +353,31 @@ class TestASecondLongWingIsItsOwnLoop(unittest.TestCase):
         # 400/100 x 5000 / (500 x 20) = 2.00 gpm
         self.assertAlmostEqual(main["gpm"], 2.0)
 
-    def test_wing_is_a_loop_measured_to_where_it_joins(self):
+    def test_wing_is_a_loop_measured_back_to_the_heater(self):
         wing = self.legs[30]
         self.assertEqual(wing["method"], water_recirc.METHOD_LOOP)
-        self.assertAlmostEqual(wing["effective_length_ft"], 120.0)
-        # 120/100 x 5000 / (500 x 20) = 0.60 gpm, over the 0.5 minimum
-        self.assertAlmostEqual(wing["gpm"], 0.6)
+        # 120 ft of its own + 90 + 10 ft of shared main
+        self.assertAlmostEqual(wing["effective_length_ft"], 220.0)
+        # 220/100 x 5000 / (500 x 20) = 1.10 gpm
+        self.assertAlmostEqual(wing["gpm"], 1.1)
 
     def test_flows_combine_where_the_wing_joins(self):
         flow = self.r["pipe_gpm"]
         self.assertAlmostEqual(flow[20], 2.0)
-        self.assertAlmostEqual(flow[30], 0.6)
-        self.assertAlmostEqual(flow[22], 2.6)
-        self.assertAlmostEqual(flow[24], 2.6)
-        self.assertAlmostEqual(self.r["total_gpm"], 2.6)
+        self.assertAlmostEqual(flow[30], 1.1)
+        self.assertAlmostEqual(flow[22], 3.1)
+        self.assertAlmostEqual(flow[24], 3.1)
+        self.assertAlmostEqual(self.r["total_gpm"], 3.1)
 
-    def test_a_short_leg_is_still_a_branch_at_the_minimum(self):
-        # 100 ft of own return is exactly the minimum, so it is not a loop
+    def test_a_leg_with_a_short_run_of_its_own_is_still_a_branch(self):
+        # 100 ft of own return is exactly the minimum, so it is not a loop.
+        # Its length is still the whole way back: 100 + 90 + 10 ft.
         self.g.nodes[30].length_feet = 100.0
         r = water_recirc.analyze(self.g)
         leg = dict((l["start_pipe_id"], l) for l in r["legs"])[30]
         self.assertEqual(leg["method"], water_recirc.METHOD_BRANCH)
-        self.assertAlmostEqual(leg["gpm"], 0.5)
+        self.assertAlmostEqual(leg["effective_length_ft"], 200.0)
+        self.assertAlmostEqual(leg["gpm"], 1.0)
 
 
 class TestFixturesInSeriesAreALoop(unittest.TestCase):
@@ -400,14 +403,14 @@ class TestFixturesInSeriesAreALoop(unittest.TestCase):
     def test_a_short_return_behind_two_fixtures_is_a_loop(self):
         _r, legs = self._legs()
         self.assertEqual(legs[30]["method"], water_recirc.METHOD_LOOP)
-        self.assertAlmostEqual(legs[30]["effective_length_ft"], 12.0)
-        self.assertAlmostEqual(legs[30]["gpm"], 0.5)
+        self.assertAlmostEqual(legs[30]["effective_length_ft"], 112.0)
+        self.assertAlmostEqual(legs[30]["gpm"], 0.56)
 
     def test_the_longest_return_is_still_a_loop_and_flows_combine(self):
         r, legs = self._legs()
         self.assertEqual(legs[20]["method"], water_recirc.METHOD_LOOP)
         self.assertAlmostEqual(legs[20]["effective_length_ft"], 160.0)
-        self.assertAlmostEqual(r["total_gpm"], legs[20]["gpm"] + 0.5)
+        self.assertAlmostEqual(r["total_gpm"], legs[20]["gpm"] + 0.56)
 
     def test_one_fixture_off_the_main_is_still_a_branch(self):
         g = build_loop_and_branch()
@@ -428,7 +431,7 @@ class TestReturnSizing(unittest.TestCase):
         self.by_id = dict((s.element_id, s) for s in self.result["segments"])
 
     def test_every_return_pipe_is_sized_on_its_flow(self):
-        for pid, gpm in ((20, 0.8), (30, 0.5), (22, 1.3), (24, 1.3)):
+        for pid, gpm in ((20, 0.8), (30, 0.56), (22, 1.36), (24, 1.36)):
             seg = self.by_id[pid]
             self.assertTrue(seg.is_return)
             self.assertAlmostEqual(seg.circ_gpm, gpm)
@@ -452,8 +455,8 @@ class TestReturnSizing(unittest.TestCase):
         # loop leg 1900 + 90 + 10 = 2000 ft -> 10.0 gpm -> 1 in (6.5 < 10 <= 11.8)
         self.assertAlmostEqual(by_id[20].circ_gpm, 10.0)
         self.assertEqual(by_id[20].nominal_size, "1")
-        # plus the 0.5 gpm branch after the junction: 10.5 gpm, still 1 in
-        self.assertAlmostEqual(by_id[24].circ_gpm, 10.5)
+        # plus the 0.56 gpm branch after the junction: 10.56 gpm, still 1 in
+        self.assertAlmostEqual(by_id[24].circ_gpm, 10.56)
         self.assertEqual(by_id[24].nominal_size, "1")
         self.assertEqual(by_id[30].nominal_size, "1/2")
         self.assertGreaterEqual(by_id[24].size_inches, by_id[20].size_inches)
@@ -473,8 +476,8 @@ class TestReturnSizing(unittest.TestCase):
         text = "\n".join(water_report.recirc_table(self.recirc))
         text.encode("ascii")
         for needle in ("HOT WATER RECIRCULATION - CIRCUIT SETTER FLOWS",
-                       "LOOP", "BRANCH", "160.0", "0.80", "0.50",
-                       "TOTAL CIRCULATION FLOW, 2 circuit setter(s): 1.30 gpm"):
+                       "LOOP", "BRANCH", "160.0", "0.80", "0.56",
+                       "TOTAL CIRCULATION FLOW, 2 circuit setter(s): 1.36 gpm"):
             self.assertIn(needle, text)
         self.assertNotIn("still to do", text)
 

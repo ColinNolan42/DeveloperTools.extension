@@ -514,9 +514,9 @@ def recirc_data(recirc):
             "{:.1f}".format(float(recirc["min_gpm"]))),
         "gpm = (effective length / 100 x heat loss) / (500 x temperature "
         "drop). Actual drop = heat loss / (500 x set gpm).",
-        "LOOP length is the return from the last fixture back to the water "
-        "heater, or to where a second loop joins the main return. BRANCH "
-        "length is the hot supply from the main to the fixture.",
+        "Effective length is the whole return, from the last fixture on it "
+        "back to the water heater, for a LOOP and a BRANCH alike. A BRANCH "
+        "serves one fixture.",
     ]
     summary = [
         "Total hot water return piping: {:.1f} ft.".format(
@@ -538,11 +538,10 @@ def recirc_table(recirc):
                  "{:.1f}".format(float(recirc["min_gpm"]))),
              "  per circuit setter. One circuit setter is assumed on each "
              "return leg.",
-             "  LOOP length is the return from the last fixture back to the "
-             "water heater.",
-             "  A second loop that joins the main return is measured to where "
-             "it joins.",
-             "  BRANCH length is the hot supply from the main to the fixture.",
+             "  Effective length is the whole return, from the last fixture "
+             "on it back to",
+             "  the water heater, for a LOOP and a BRANCH alike. A BRANCH "
+             "serves one fixture.",
              "-" * 78,
              "{:<5}{:<9}{:>12}{:>11}{:>10}{:>10}{:>9}{:>12}".format(
                  "NO.", "METHOD", "AT ELEMENT", "EFF LEN FT", "BTU/H",

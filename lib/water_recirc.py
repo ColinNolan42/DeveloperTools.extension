@@ -10,15 +10,15 @@
 #   gpm   = BTU/h / (500 x temperature drop)      never below 0.5 gpm
 #
 # Two methods, which can both appear on one system:
-#   LOOP    the return that starts after the last hot water fixture and runs
-#           back to the water heater. Effective length is that return run.
-#   BRANCH  a return picked up at one fixture. Effective length is the hot
-#           supply branch from the main to that fixture, which is short, so a
-#           branch lands on the 0.5 gpm minimum.
+#   LOOP    the return that starts after the last hot water fixture.
+#   BRANCH  a return picked up at one fixture.
+#
+# The effective length of either one is its whole return, from the fixture
+# all the way back to the water heater, the shared return main included
+# (Colin, 2026-12-30). The hot supply is not counted.
 #
 # A second long recirculation wing counts as its own LOOP, and its flow then
-# combines with the others where it joins (Colin, 2026-10-13). Its effective
-# length is its own return run, from its last fixture to where it joins.
+# combines with the others where it joins (Colin, 2026-10-13).
 #
 # A loop picks up one or more fixtures, a branch only ever one, and several
 # loops can run together (Colin, 2026-12-30). So a return behind fixtures piped
@@ -125,9 +125,10 @@ def analyze(graph,
     # The main LOOP is the longest return run on each line into the heater:
     # the one that starts after the last fixture. Every other leg joins it on
     # the way back. One whose own return run needs more than the circuit
-    # setter minimum is a second wing and is a LOOP in its own right, measured
-    # to where it joins. So is one that starts behind fixtures piped in
-    # series, however short it is. The rest are BRANCHES, one fixture each.
+    # setter minimum is a second wing and is a LOOP in its own right. So is
+    # one that starts behind fixtures piped in series, however short it is.
+    # The rest are BRANCHES, one fixture each. The length is the same for all:
+    # the whole return, back to the heater.
     longest = {}
     for leg in legs:
         best = longest.get(leg["last_pipe_id"])
@@ -137,16 +138,13 @@ def analyze(graph,
     for leg in legs:
         if longest[leg["last_pipe_id"]] is leg:
             leg["method"] = METHOD_LOOP
-            leg["effective_length_ft"] = leg["return_run_ft"]
         elif (heat_loss_gpm(leg["own_return_run_ft"], heat_loss_btu_per_100ft,
                             delta_t_f) > float(min_gpm) or
               _fixtures_in_series(graph, leg["start_element_id"])):
             leg["method"] = METHOD_LOOP
-            leg["effective_length_ft"] = leg["own_return_run_ft"]
         else:
             leg["method"] = METHOD_BRANCH
-            leg["effective_length_ft"] = _supply_branch_length(
-                graph, leg["start_element_id"])
+        leg["effective_length_ft"] = leg["return_run_ft"]
         leg["calc_gpm"] = heat_loss_gpm(
             leg["effective_length_ft"], heat_loss_btu_per_100ft, delta_t_f)
         leg["gpm"] = max(float(min_gpm), leg["calc_gpm"])
@@ -282,32 +280,3 @@ def _fixtures_in_series(graph, start_element_id):
     return False
 
 
-def _supply_branch_length(graph, start_element_id):
-    """Hot supply length from the main to the fixture a branch return serves.
-
-    Walks up the supply tree from the fixture and adds pipe length until it
-    reaches a pipe that serves two or more fixtures, which is the main.
-    """
-    if start_element_id is None:
-        return 0.0
-    hot = shared_params.SYSTEM_DOMESTIC_HOT_WATER
-
-    length = 0.0
-    current_id = start_element_id
-    seen = set()
-    while current_id not in seen:
-        seen.add(current_id)
-        parent_id = graph.nodes[current_id].parent_by_system.get(hot)
-        if parent_id is None:
-            break
-        parent = graph.nodes[parent_id]
-        if parent.kind == water_graph.KIND_HEATER:
-            break
-        if parent.kind == water_graph.KIND_PIPE:
-            fixtures = [nid for nid in graph.descendants(parent_id, hot)
-                        if graph.nodes[nid].kind == water_graph.KIND_FIXTURE]
-            if len(fixtures) >= 2:
-                break
-            length += float(parent.length_feet or 0.0)
-        current_id = parent_id
-    return length
