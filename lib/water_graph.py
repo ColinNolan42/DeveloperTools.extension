@@ -1200,26 +1200,39 @@ def apply_return_system_types(graph, return_system_type_ids):
     reached = set()
     for heater_id in graph.heater_ids:
         if heater_id in graph.nodes:
-            _walk_return(graph, adjacency, heater_id, reached)
+            _walk_return(graph, adjacency, heater_id, reached, outlets=())
 
     # A return that ties into the cold water inlet, instead of a connector on
     # the heater, never touches the heater on the hot side. It ends at the
-    # fitting it shares with the cold piping.
+    # fitting it shares with the cold piping. With several, the one nearest a
+    # water heater: the cold side of a mixing valve feeds none.
     cold = shared_params.SYSTEM_DOMESTIC_COLD_WATER
     for node_id in sorted(graph.nodes.keys()):
         node = graph.nodes[node_id]
         if node_id in reached or not is_return_pipe(graph, node):
             continue
         component = _return_component(graph, adjacency, node_id)
-        tie_in = None
+        ties = []
         for member_id in component:
             member = graph.nodes[member_id]
             if member.kind == KIND_PIPE:
                 continue
             if (cold in member.parent_by_system or
                     member.children_by_system.get(cold)):
-                tie_in = member_id
-                break
+                fed = list(graph.descendants(member_id, cold))
+                heaters = [nid for nid in fed
+                           if graph.nodes[nid].kind == KIND_HEATER]
+                ties.append((0 if heaters else 1, len(fed), member_id))
+        feeds_none, _fed, tie_in = min(ties) if ties else (1, 0, None)
+        if feeds_none:
+            # A fitting on a heater's hot outlet is a better end than a cold
+            # tie that feeds no heater, or than no end at all.
+            for heater_id in graph.heater_ids:
+                if heater_id in graph.nodes:
+                    _walk_return(graph, adjacency, heater_id, reached,
+                                 outlets=component)
+            if node_id in reached:
+                continue
         if tie_in is None:
             for member_id in component:
                 reached.add(member_id)
@@ -1243,10 +1256,16 @@ def _return_can_enter(graph, node):
     return is_return_pipe(graph, node) or node.kind in _RETURN_PASSABLE_KINDS
 
 
-def _walk_return(graph, adjacency, root_id, reached):
-    """Lay the return tree out from where it ends, back toward the fixtures."""
+def _walk_return(graph, adjacency, root_id, reached, outlets=None):
+    """Lay the return tree out from where it ends, back toward the fixtures.
+
+    A fitting on a heater that also joins the hot supply is its hot outlet,
+    where a leg starts, and is walked through only when it is in outlets.
+    None is any of them.
+    """
     reached.add(root_id)
     queue = [root_id]
+    at_root = set([root_id])
     found_pipe = False
     while queue:
         current_id = queue.pop(0)
@@ -1256,6 +1275,12 @@ def _walk_return(graph, adjacency, root_id, reached):
             node = graph.nodes[next_id]
             if not _return_can_enter(graph, node):
                 continue
+            if current_id in at_root and node.kind != KIND_PIPE:
+                if (outlets is not None and next_id not in outlets and
+                        any(is_supply_pipe(graph, adjacency, nid, next_id)
+                            for nid in adjacency.get(next_id, []))):
+                    continue
+                at_root.add(next_id)
             reached.add(next_id)
             node.parent_by_system[TREE_RETURN] = current_id
             graph.nodes[current_id].children_by_system.setdefault(
@@ -1263,8 +1288,28 @@ def _walk_return(graph, adjacency, root_id, reached):
             if node.kind == KIND_PIPE:
                 found_pipe = True
             queue.append(next_id)
-    if found_pipe:
+    if found_pipe and root_id not in graph.return_roots:
         graph.return_roots.append(root_id)
+
+
+def is_supply_pipe(graph, adjacency, pipe_id, from_id):
+    """A hot pipe, not a return, that leads from from_id to a fixture or a
+    water heater. A drain or a capped stub leads to neither."""
+    seen, queue = set([from_id, pipe_id]), [pipe_id]
+    if graph.nodes[pipe_id].kind != KIND_PIPE:
+        return False
+    while queue:
+        current_id = queue.pop(0)
+        node = graph.nodes[current_id]
+        if is_return_pipe(graph, node):
+            continue
+        if node.kind in (KIND_FIXTURE, KIND_HEATER):
+            return True
+        for next_id in adjacency.get(current_id, []):
+            if next_id not in seen:
+                seen.add(next_id)
+                queue.append(next_id)
+    return False
 
 
 def _return_component(graph, adjacency, start_id):

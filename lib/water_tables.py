@@ -539,7 +539,9 @@ _RETURN_BASIS = (
     "One circuit setter per return leg. Its flow makes up the heat loss over "
     "the leg's effective length: gpm = BTU/h / (500 x temperature drop), " +
     "{:.1f}".format(float(shared_params.MIN_CIRCUIT_SETTER_GPM)) +
-    " gpm minimum. Flows add at each junction toward the water heater.")
+    " gpm minimum. Flows add at each junction toward the water heater. "
+    "Where the return splits to several water heaters, each takes an equal "
+    "share.")
 
 
 def _demand_sentence(demand_table_id):

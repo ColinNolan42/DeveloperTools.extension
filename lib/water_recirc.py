@@ -107,12 +107,20 @@ def analyze(graph,
             if water_graph.is_return_pipe(graph, graph.nodes[nid])]
 
     starts = sorted(pid for pid, above in upstream.items() if not above)
+    adjacency = graph.hot_joints
+    ends = _other_ends(graph, adjacency, starts)
+    starts = [pid for pid in starts if pid not in ends]
 
     # --- one leg per start --------------------------------------------------
-    adjacency = graph.hot_joints
     legs = []
     for start_id in starts:
         run_ft, last_pipe_id, root_id = _run_to_end(graph, start_id)
+        # A return that splits to several heaters is measured to the farthest
+        # one, whichever it was laid out from.
+        line = _line_of(graph, start_id)
+        for end_id, end_line in ends.items():
+            if end_line == line:
+                run_ft = max(run_ft, _run_between(graph, start_id, end_id))
         legs.append({
             "start_pipe_id": start_id,
             "start_element_id": _start_element(graph, adjacency, start_id),
@@ -174,11 +182,120 @@ def analyze(graph,
     for leg in legs:
         result["root_gpm"][leg["root_id"]] = (
             result["root_gpm"].get(leg["root_id"], 0.0) + leg["gpm"])
+
+    # --- a return that splits to several heaters after the pump -------------
+    # Each heater takes an equal share, the rule for heaters in parallel. A
+    # pipe carries the legs that drain into it less the shares that leave
+    # past it, whichever way the water runs.
+    for line in sorted(set(ends.values())):
+        mine = [pid for pid in ends if ends[pid] == line]
+        share = (sum(leg["gpm"] for leg in legs
+                     if _line_of(graph, leg["start_pipe_id"]) == line) /
+                 float(len(mine) + 1))
+        for pid in result["pipe_gpm"]:
+            past = len([e for e in mine if e == pid or e in upstream[pid]])
+            if past:
+                result["pipe_gpm"][pid] = max(
+                    float(min_gpm),
+                    abs(result["pipe_gpm"][pid] - share * past))
     result["total_gpm"] = sum(result["root_gpm"].values())
     result["return_length_ft"] = sum(
         float(pipe.length_feet or 0.0) for pipe in pipes)
     result["legs"] = legs
     return result
+
+
+def _other_ends(graph, adjacency, starts):
+    """Return pipes that look like the start of a leg but run to another
+    water heater: start pipe id -> its return line (_line_of).
+
+    The return is laid out from one end. Where it splits after the pump, the
+    runs to the other heaters come out as pipes with nothing upstream. One
+    counts only when it reaches a heater, or the cold feed of a heater, and
+    shares none with the line's own end. A mixing valve, a cold branch, a
+    second tie to the same heater or a tie on the cold main that feeds them
+    all is not another heater, and stays a leg at its full flow. So does the
+    last one left when nothing else returns on the line.
+    """
+    ends, real = {}, set()
+    for pid in starts:
+        _length, _last, root_id = _run_to_end(graph, pid)
+        line = _line_of(graph, pid)
+        there = _heaters_at(graph, adjacency, pid)
+        if there and not there & _heaters_fed(graph, root_id):
+            ends[pid] = line
+        else:
+            real.add(line)
+    return dict((pid, line) for pid, line in ends.items() if line in real)
+
+
+def _heaters_at(graph, adjacency, start_pipe_id):
+    """The water heaters the far end of a return pipe lands on, through any
+    union, valve or pump. None when it meets a supply pipe or a fixture: that
+    is where a leg starts. A drain or a capped stub is passed by."""
+    back = graph.nodes[start_pipe_id].parent_by_system.get(
+        water_graph.TREE_RETURN)
+    heaters, seen, queue = set(), set([start_pipe_id, back]), [start_pipe_id]
+    while queue:
+        current_id = queue.pop(0)
+        for nid in adjacency.get(current_id, []):
+            if nid in seen or nid not in graph.nodes:
+                continue
+            seen.add(nid)
+            node = graph.nodes[nid]
+            if water_graph.is_return_pipe(graph, node):
+                continue
+            if node.kind == water_graph.KIND_FIXTURE:
+                return set()
+            if node.kind == water_graph.KIND_PIPE:
+                if water_graph.is_supply_pipe(graph, adjacency, nid,
+                                              current_id):
+                    return set()
+                continue
+            heaters |= _heaters_fed(graph, nid)
+            if node.kind != water_graph.KIND_HEATER:
+                queue.append(nid)
+    return heaters
+
+
+def _heaters_fed(graph, element_id):
+    """The water heaters an element is, or feeds with cold water."""
+    cold = shared_params.SYSTEM_DOMESTIC_COLD_WATER
+    return set(nid for nid in
+               [element_id] + list(graph.descendants(element_id, cold))
+               if nid in graph.nodes and
+               graph.nodes[nid].kind == water_graph.KIND_HEATER)
+
+
+def _to_root(graph, start_pipe_id):
+    """Ids from a return pipe to the end its line was laid out from."""
+    ids = []
+    current_id = start_pipe_id
+    while current_id is not None and current_id not in ids:
+        ids.append(current_id)
+        current_id = graph.nodes[current_id].parent_by_system.get(
+            water_graph.TREE_RETURN)
+    return ids
+
+
+def _line_of(graph, start_pipe_id):
+    """The return line a pipe is on. Two lines landing on the same heater are
+    told apart by the element each one lands with."""
+    ids = _to_root(graph, start_pipe_id)
+    if (len(ids) > 1 and
+            graph.nodes[ids[-1]].kind == water_graph.KIND_HEATER):
+        return ids[-2]
+    return ids[-1]
+
+
+def _run_between(graph, pipe_id, other_id):
+    """Return pipe length from one return pipe to another, both included."""
+    one, two = _to_root(graph, pipe_id), _to_root(graph, other_id)
+    shared = set(one) & set(two)
+    ids = ([nid for nid in one if nid not in shared] +
+           [nid for nid in two if nid not in shared])
+    return sum(float(graph.nodes[nid].length_feet or 0.0) for nid in ids
+               if water_graph.is_return_pipe(graph, graph.nodes[nid]))
 
 
 def _own_run(graph, start_pipe_id, upstream, starts):
