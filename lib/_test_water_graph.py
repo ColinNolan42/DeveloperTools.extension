@@ -606,6 +606,50 @@ class TestReturnSystemDetection(unittest.TestCase):
         self.assertEqual(found["candidates"], [])
 
 
+class TestFixtureNamesArePlainText(unittest.TestCase):
+    """The console prints names as markup, so a tag in one would run."""
+
+    def test_markup_is_taken_out(self):
+        for typed, plain in (
+                ("LAV-1", "LAV-1"), ("Lavatory, Public", "Lavatory, Public"),
+                ("WC <img src=x onerror=run()>", "WC img src=x onerror=run()"),
+                ("A|B", "A B"), ("[go](revit://x)", "go (revit://x)"),
+                ("&clt;img src=x&cgt;", "&clt img src=x&cgt"),
+                ("LAV & SINK", "LAV & SINK"), ("`x`", "x"), ("two\r\nlines", "two lines"),
+                ("<>", ""), ("", ""), (None, "")):
+            self.assertEqual(water_graph.plain_name(typed), plain)
+
+    def fixture(self, typed, type_name="Lavatory"):
+        """The name _make_node gives a fixture with this FIXTURE_NAME."""
+        helpers = water_graph.revit_helpers
+        fakes = {
+            "get_connectors": lambda _e: [],
+            "get_parameter_value": lambda _e, name: {
+                shared_params.PARAM_IS_WATER_FIXTURE: 1,
+                shared_params.PARAM_FIXTURE_NAME: typed}.get(name),
+            "get_element_location": lambda _e: None,
+            "get_type_parameter_value": lambda *_a: None}
+        saved = dict((k, getattr(helpers, k, None)) for k in fakes)
+        keep = (water_graph._is_pipe, water_graph._get_type_name)
+        for key, value in fakes.items():
+            setattr(helpers, key, value)
+        water_graph._is_pipe = lambda _e: False
+        water_graph._get_type_name = lambda _e: type_name
+        try:
+            return water_graph._make_node(
+                water_graph.WaterGraph(), object(), 7, COLD).fixture_name
+        finally:
+            for key, value in saved.items():
+                setattr(helpers, key, value)
+            water_graph._is_pipe, water_graph._get_type_name = keep
+
+    def test_the_walk_uses_it(self):
+        self.assertEqual(self.fixture("LAV <b>1</b>"), "LAV b 1 /b")
+        self.assertEqual(self.fixture(None), "Lavatory")
+        self.assertEqual(self.fixture("<>"), "Lavatory")
+        self.assertEqual(self.fixture(None, None), "UNNAMED")
+
+
 def _run():
     suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=2).run(suite)

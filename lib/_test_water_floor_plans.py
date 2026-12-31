@@ -239,18 +239,39 @@ class Collector(object):
 
 
 class Tx(object):
+    """Ends once, as Revit's does: a second end raises."""
     log = []
+    keeps = "Committed"
+    breaks = ()              # names whose Commit ends it, then raises
 
     def __init__(self, _doc, name="part"):
         self.name = name
+        self.open = False
+
+    def HasStarted(self):
+        return True
+
+    def HasEnded(self):
+        return not self.open
+
+    def end(self):
+        if not self.open:
+            raise ValueError("already ended")
+        self.open = False
 
     def Start(self):
+        self.open = True
         Tx.log.append((self.name, "start"))
 
     def Commit(self):
+        self.end()
         Tx.log.append((self.name, "commit"))
+        if self.name in Tx.breaks:
+            raise ValueError("commit broke")
+        return Tx.keeps
 
     def RollBack(self):
+        self.end()
         Tx.log.append((self.name, "rollback"))
 
 
@@ -286,11 +307,13 @@ class FloorPlans(unittest.TestCase):
 
     def setUp(self):
         Tx.log = []
+        Tx.keeps, Tx.breaks = "Committed", ()
         self.marks = []
         wpr, dpr = water_perf_run, duct_perf_run
         dpr.FilteredElementCollector = Collector
         dpr.ViewPlan = Plan
         wpr.Transaction = wpr.SubTransaction = Tx
+        wpr.TransactionStatus = PT(Committed="Committed")
         wpr.XYZ = XYZFake
         wpr._keynote_symbol = lambda _d, _o=None: PT(IsActive=True)
         wpr.rja_drafting = PT(
@@ -537,6 +560,26 @@ class FloorPlans(unittest.TestCase):
         self.assertIn("Table rows not marked on a plan: 2.", self.out.text())
         self.assertEqual(Tx.log[-2:], [("part", "rollback"),
                                        ("RJA Tools - Water Performance", "commit")])
+
+    def test_plans_revit_did_not_keep_are_not_claimed(self):
+        Tx.keeps = "RolledBack"
+        self.assertEqual(self.run_plans([Pipe(11, self.l1)]), [])
+        self.assertNotIn("Created view", self.out.text())
+        self.assertIn("Revit did not keep the colored plans", self.out.text())
+
+    def test_a_commit_that_breaks_does_not_break_the_run(self):
+        for name, said in (
+                ("RJA Tools - Water Performance", "Colored plans failed"),
+                ("part", "No colored plan for")):
+            Tx.breaks = (name,)
+            self.assertEqual(self.run_plans([Pipe(11, self.l1)]), [])
+            self.assertIn(said, self.out.text())
+            self.assertNotIn("Created view", self.out.text())
+
+    def test_a_kept_plan_is_named_after_the_commit(self):
+        self.run_plans([Pipe(11, self.l1)])
+        self.assertIn("Created view **Water Performance - STAMP**. Colored 1 "
+                      "element(s), 0 failed.", self.out.text())
 
     def test_nothing_made_rolls_everything_back(self):
         self.p1.refuses = True

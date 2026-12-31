@@ -18,8 +18,8 @@ import re
 
 from Autodesk.Revit.DB import (
     Color, ElementId, FamilySymbol, FilteredElementCollector,
-    OverrideGraphicSettings, SubTransaction, Transaction, ViewDuplicateOption,
-    Line, ViewPlan, ViewSheet, XYZ)
+    OverrideGraphicSettings, SubTransaction, Transaction, TransactionStatus,
+    ViewDuplicateOption, Line, ViewPlan, ViewSheet, XYZ)
 
 import shared_params
 import revit_helpers
@@ -508,6 +508,7 @@ def _make_colored_views(doc, output, active_view, floors, level_of, graph,
     keys = [f[0] for f in floors]
     template = next((f[3] for f in floors if f[3] is not None), active_view)
     made = []
+    created = []             # said only once Revit has kept them
 
     transaction = Transaction(doc, "RJA Tools - Water Performance")
     transaction.Start()
@@ -530,13 +531,14 @@ def _make_colored_views(doc, output, active_view, floors, level_of, graph,
             part = SubTransaction(doc)
             part.Start()
             try:
-                view = _color_floor(doc, output, source, template, lid, pipes,
-                                    name, graph, everything, mine, symbol,
-                                    fill_id)
+                view, line = _color_floor(
+                    doc, output, source, template, lid, pipes, name, graph,
+                    everything, mine, symbol, fill_id)
                 part.Commit()
                 made.append((view, floor))
+                created.append(line)
             except Exception as exc:
-                part.RollBack()
+                _undo(part)
                 rows = ", ".join(str(i.number) for i in mine)
                 output.print_md(
                     ":warning: No colored plan for {}: {}.{}".format(
@@ -544,20 +546,40 @@ def _make_colored_views(doc, output, active_view, floors, level_of, graph,
                         " Table rows not marked on a plan: {}.".format(rows)
                         if rows else ""))
         if made:
-            transaction.Commit()
+            kept = _kept(transaction)
         else:
             transaction.RollBack()
+            kept = True
     except Exception as exc:
-        transaction.RollBack()
+        _undo(transaction)
         output.print_md("Colored plans failed, nothing was added to the "
                         "model: {}".format(str(exc)))
         return []
+    if not kept:
+        output.print_md(":warning: Revit did not keep the colored plans, so "
+                        "none were added to the model.")
+        return []
+    for line in created:
+        output.print_md(line)
     return made
+
+
+def _kept(transaction):
+    """Commit, and say whether Revit kept it. An error dialog can roll a
+    commit back without raising."""
+    return transaction.Commit() == TransactionStatus.Committed
+
+
+def _undo(transaction):
+    """Roll back, unless Revit has already ended it: a second end raises."""
+    if transaction.HasStarted() and not transaction.HasEnded():
+        transaction.RollBack()
 
 
 def _color_floor(doc, output, source, template, level_id, pipes, name, graph,
                  everything, items, symbol, fill_id):
-    """One floor's colored plan. Raises when the plan cannot be made."""
+    """One floor's colored plan and the line that says so. Raises when the
+    plan cannot be made."""
     if source is not None:
         view = doc.GetElement(source.Duplicate(ViewDuplicateOption.Duplicate))
     else:
@@ -669,9 +691,8 @@ def _color_floor(doc, output, source, template, level_id, pipes, name, graph,
         output.print_md(":warning: {} of {} pipe(s) on this floor are outside "
                         "the crop of {} and do not show on it.".format(
                             hidden, len(pipes), name))
-    output.print_md("Created view **{}**. Colored {} element(s), {} "
-                    "failed.".format(name, colored, failed))
-    return view
+    return view, ("Created view **{}**. Colored {} element(s), {} "
+                  "failed.".format(name, colored, failed))
 
 
 MARK_SPACING_IN = 0.3       # closest two circles sit, inches on paper
@@ -855,7 +876,7 @@ def _print_pumps(output, pumps, settings):
     notes = sorted(set(n for p in pumps for c in p["circuits"]
                        for n in c["notes"]))
     if notes:
-        output.print_md("Not counted:" + chr(10) + chr(10).join(
+        output.print_md("Not counted or assumed:" + chr(10) + chr(10).join(
             "- " + n for n in _group_notes(notes)))
 
 
@@ -941,14 +962,22 @@ def _make_sheet(doc, output, source_view, plans, results, stamp, tolerance,
             if err:
                 output.print_md("Could not file sheet {} in the sheet "
                                 "browser: {}".format(sheet.SheetNumber, err))
-        transaction.Commit()
+            # Last: the filing copies what the browser groups by, which can
+            # be this very setting.
+            listed = not water_drafting.keep_off_sheet_list(sheet)
+        kept = _kept(transaction)
     except Exception as exc:
-        transaction.RollBack()
+        _undo(transaction)
         output.print_md(":warning: The sheet failed: {}. The results above "
                         "still stand{}.{}".format(
                             str(exc), " and the colored plans are kept"
                             if plans else "", "" if wsfu is None else
                             " The WSFU take-off was not made."))
+        return None
+    if not kept:
+        output.print_md(":warning: Revit did not keep the sheet and its "
+                        "tables, so they were not added to the model. The "
+                        "results above still stand.")
         return None
     if sheet is None:
         output.print_md(":warning: No title block is loaded, so no sheet was "
@@ -958,6 +987,9 @@ def _make_sheet(doc, output, source_view, plans, results, stamp, tolerance,
         output.print_md("Created sheet **{}**{}.".format(
             sheet.SheetNumber,
             " with the WSFU take-off" if wsfu is not None else ""))
+        if listed:
+            output.print_md(":warning: Turn off Appears In Sheet List on it, "
+                            "or it shows in the project's sheet index.")
     return sheet, tables
 
 

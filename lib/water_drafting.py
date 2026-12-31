@@ -14,7 +14,8 @@
 # IronPython 2.7
 
 from Autodesk.Revit.DB import (
-    XYZ, BuiltInCategory, FilteredElementCollector, ViewSheet, Viewport)
+    XYZ, BuiltInCategory, BuiltInParameter, FilteredElementCollector,
+    ViewSheet, Viewport)
 
 # The RJA table look lives in rja_drafting, shared with Duct Performance.
 from rja_drafting import (
@@ -282,6 +283,17 @@ def new_sheet(doc, number, name, like=None):
         except Exception:
             pass
     return sheet
+
+
+def keep_off_sheet_list(sheet):
+    """Turn off Appears In Sheet List, so a check sheet stays out of the
+    project's sheet index. True when it is off."""
+    try:
+        param = sheet.get_Parameter(BuiltInParameter.SHEET_SCHEDULED)
+        param.Set(0)
+        return param.AsInteger() == 0
+    except Exception:
+        return False
 
 
 def _title_block_on(doc, sheet):

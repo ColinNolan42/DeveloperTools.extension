@@ -317,8 +317,8 @@ class PumpTests(unittest.TestCase):
         def through(g):
             g.nodes[21].parent_by_system[HOT] = A
         circuit = self.points(A, change=through)[0]["circuits"][0]
-        self.assertIn("Water heater 5 in parallel: its hot piping could not "
-                      "be followed, not checked", circuit["notes"])
+        self.assertIn("Pump head: the hot piping of parallel water heater 5 "
+                      "could not be followed, not checked", circuit["notes"])
 
     def test_two_returns_keep_their_own_heater(self):
         def ends(g):

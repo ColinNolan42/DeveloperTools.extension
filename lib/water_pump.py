@@ -49,7 +49,9 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
         list of dicts, one per return end (heater): root_id, gpm, head_ft,
         head_psi (before the safety factor), index_leg (number), circuits
         (list of per leg dicts: number, method, supply_psi, return_psi,
-        fitting_psi, setter_psi, device_psi, total_psi, notes).
+        fitting_psi, setter_psi, device_psi, total_psi, notes, left_out
+        (the notes for what counts as 0 psi) and unpriced (ids of pipes and
+        fittings with no table value)).
     """
     if recirc is None or not recirc.get("legs"):
         return []
@@ -68,7 +70,8 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
                 water_graph.hot_path(graph, start, heater))
 
     circuits = {}
-    notes = {}               # leg number -> notes from every heater tried
+    # leg number -> what was found on every circuit tried
+    notes, left_out, unpriced = {}, {}, {}
     for heater in sorted(paths, key=lambda h: h or 0):
         # No-draw flow in each supply pipe: every leg whose path uses it.
         supply_gpm = {}
@@ -89,9 +92,11 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
                 circuit["heater_id"] = heater
                 circuit["parallel"] = len(
                     [h for h in paths if number in paths[h]]) > 1
-                known = notes.setdefault(number, [])
-                known.extend(n for n in circuit["notes"] if n not in known)
-                circuit["notes"] = known
+                for key, found in (("notes", notes), ("left_out", left_out),
+                                   ("unpriced", unpriced)):
+                    known = found.setdefault(number, [])
+                    known.extend(n for n in circuit[key] if n not in known)
+                    circuit[key] = known
                 best = circuits.get(number)
                 if best is None or (circuit["total_psi"] >
                                     best["total_psi"] + 1e-9):
@@ -100,10 +105,11 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
     for leg in legs:
         for heater in water_graph.untraced_heaters(graph,
                                                    leg["start_element_id"]):
-            text = ("Water heater {} in parallel: its hot piping could not be "
-                    "followed, not checked".format(heater))
-            if text not in notes[leg["number"]]:
-                notes[leg["number"]].append(text)
+            text = ("Pump head: the hot piping of parallel water heater {} "
+                    "could not be followed, not checked".format(heater))
+            for found in (notes, left_out):
+                if text not in found[leg["number"]]:
+                    found[leg["number"]].append(text)
 
     points = []
     one_return = len(recirc["root_gpm"]) == 1
@@ -140,12 +146,29 @@ def _circuit(graph, leg, supply_path, supply_gpm, ret_path, return_gpm,
            "setter_psi": float(circuit_setter_psi), "device_psi": 0.0,
            "total_psi": 0.0, "length_ft": 0.0, "notes": [],
            "supply_ft": 0.0, "return_ft": 0.0, "device_qty": 0,
-           "fittings": {}}
+           "fittings": {}, "left_out": [], "unpriced": []}
+
+    def leave_out(text):
+        for key in ("notes", "left_out"):
+            if text not in out[key]:
+                out[key].append(text)
 
     if supply_path is None:
         out["notes"].append("supply path to the heater not found, supply "
                             "side not counted")
         supply_path = []
+
+    # The leg's own circuit setter, the one nearest its start, is setter_psi.
+    # Any other on the way is a device like the rest. So is any equipment that
+    # looks like a pump, but for the pump itself.
+    around = [graph.nodes[nid] for nid in
+              list(ret_path) + list(supply_path)[::-1] if nid in graph.nodes]
+    own_setter = ([n for n in around
+                   if water_pressure.is_circuit_setter(n)] + [None])[0]
+    pumps = [n for n in around if n.kind == water_graph.KIND_PUMP]
+    pumps.sort(key=lambda n: 1 if getattr(n, "device_drop_psi", None) else 0)
+    pump = ([n for n in pumps if water_pressure.is_named_pump(n)] + pumps +
+            [None])[0]
 
     for path, flows, key in ((supply_path, supply_gpm, "supply_psi"),
                              (ret_path, return_gpm, "return_psi")):
@@ -160,6 +183,7 @@ def _circuit(graph, leg, supply_path, supply_gpm, ret_path, return_gpm,
             if rate is None:
                 out["notes"].append("pipe {} size not tabulated, not "
                                     "priced".format(nid))
+                out["unpriced"].append(nid)
                 rate = 0.0
             rates[nid] = rate
             out[key] += node.length_feet * rate / 100.0
@@ -168,15 +192,11 @@ def _circuit(graph, leg, supply_path, supply_gpm, ret_path, return_gpm,
 
         for i, nid in enumerate(path):
             node = graph.nodes.get(nid)
-            if node is None or node.kind in (water_graph.KIND_PIPE,
-                                             water_graph.KIND_PUMP,
-                                             water_graph.KIND_HEATER):
-                if node is not None and node.kind == water_graph.KIND_HEATER:
-                    drop = getattr(node, "device_drop_psi", None)
-                    if drop and key == "supply_psi":
-                        out["device_psi"] += float(drop)
-                        out["device_qty"] += 1
+            if (node is None or node is own_setter or
+                    node.kind == water_graph.KIND_PIPE):
                 continue
+            if node.kind == water_graph.KIND_HEATER and key != "supply_psi":
+                continue        # where the return ends, charged on the supply
             prev_id = path[i - 1] if i > 0 else None
             next_id = path[i + 1] if i + 1 < len(path) else None
             drop = getattr(node, "device_drop_psi", None)
@@ -184,24 +204,36 @@ def _circuit(graph, leg, supply_path, supply_gpm, ret_path, return_gpm,
                 out["device_psi"] += float(drop)
                 out["device_qty"] += 1
                 continue
+            if node is pump:
+                continue
+            note = ""
             if node.kind == water_graph.KIND_FITTING:
-                kind, size, _note = water_pressure.classify_fitting(
+                kind, size, note = water_pressure.classify_fitting(
                     node, prev_id, next_id)
             elif node.kind == water_graph.KIND_ACCESSORY:
                 kind = water_pressure.valve_kind(node)
                 size = water_pressure._first_size(node)
                 if kind is None:
+                    leave_out(water_pressure.no_drop_note(node))
                     continue
             elif node.kind == water_graph.KIND_FIXTURE:
                 kind, size = "tee_run", water_pressure._first_size(node)
             else:
+                leave_out(water_pressure.no_drop_note(node))
                 continue
             rate = rates.get(next_id, rates.get(prev_id))
             if rate is None:
                 # Beside the pump or a valve rather than a pipe: price it at
                 # the nearest pipe's friction rate along the path.
                 rate = _nearest_rate(path, rates, i)
-            length, _why = water_pressure.equivalent_length_ft(kind, size)
+            length, why = water_pressure.equivalent_length_ft(kind, size)
+            for text in (note, why):
+                if text:
+                    out["notes"].append("{} {}: {}".format(
+                        water_pressure.FITTING_LABELS.get(kind, kind), nid,
+                        text))
+            if why:
+                out["unpriced"].append(nid)
             out["fitting_psi"] += length * rate / 100.0
             out["length_ft"] += length
             entry = out["fittings"].setdefault(

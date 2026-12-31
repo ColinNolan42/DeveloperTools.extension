@@ -12,6 +12,7 @@
 
 import water_checks
 import water_graph
+import water_pressure
 import water_tables
 
 ERROR = water_checks.SEVERITY_ERROR
@@ -91,6 +92,16 @@ def collect(graph, sizing, recirc, checks, items=None, pressure=None,
                                   "supply side. The supply path to the "
                                   "heater was not found."))
                     break
+        # What the pump head counts as 0 psi, also when pressure is not run.
+        circuits = [c for pump in pumps for c in pump["circuits"]]
+        for note in sorted(set(n for c in circuits
+                               for n in c.get("left_out", []))):
+            found.append((WARNING, note + "."))
+        ids = sorted(set(n for c in circuits for n in c.get("unpriced", [])))
+        if ids:
+            found.append((WARNING, "The pump head counts {} pipe(s) or "
+                          "fitting(s) as 0 psi, no table value for their "
+                          "size: {}.".format(len(ids), _ids(ids))))
 
     gray_runs = [i for i in (items or []) if i.result.label == "GRAY"]
     if gray_runs:
@@ -113,9 +124,7 @@ def _circuit_setters(graph, recirc):
     legs = len(recirc["legs"])
     setters = [
         n for n in graph.nodes.values()
-        if n.kind == water_graph.KIND_ACCESSORY and
-        "circuit setter" in "{} {}".format(
-            n.family_name or "", getattr(n, "type_name", "") or "").lower()]
+        if water_pressure.is_circuit_setter(n)]
     if not setters:
         return [(ERROR, "No circuit setters are modeled on the return "
                  "piping. One per return leg is assumed ({} leg(s)).".format(

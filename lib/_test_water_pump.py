@@ -23,6 +23,7 @@ import water_recirc     # noqa: E402
 import water_performance  # noqa: E402
 import water_pressure   # noqa: E402
 import water_pump       # noqa: E402
+import water_system_errors  # noqa: E402
 
 
 def network(size_in=0.75):
@@ -139,6 +140,149 @@ class TestHeadChart(unittest.TestCase):
         self.assertEqual(water_pump._nearest_rate(path, rates, 4), 1.5)
         self.assertEqual(water_pump._nearest_rate(path, rates, 0), 1.5)
         self.assertEqual(water_pump._nearest_rate([1, 2], {}, 0), 0.0)
+
+
+class LeftOutTests(unittest.TestCase):
+    """What the head counts as 0 psi is named, on the pump alone."""
+
+    def run_with(self, change=None, setter_psi=1.0):
+        g, recirc = network()
+        g.nodes[1].device_drop_psi = 2.0
+        for node in g.nodes.values():
+            if node.kind != water_graph.KIND_PIPE:
+                node.connectors = [{"diameter_in": 0.75}]
+        if change:
+            change(g)
+        points = water_pump.duty_points(g, recirc, setter_psi, 0.0)
+        sizing = {"segments": [], "unsized": [], "warnings": []}
+        errors = water_system_errors.collect(
+            g, sizing, None, {"findings": []}, pumps=points)
+        return points[0], [t for _s, t in errors]
+
+    def test_nothing_left_out_says_nothing(self):
+        point, errors = self.run_with()
+        self.assertEqual(errors, [])
+        self.assertEqual(point["circuits"][0]["left_out"], [])
+
+    def test_a_heater_with_no_drop_is_named(self):
+        def change(g):
+            g.nodes[1].device_drop_psi = None
+        _point, errors = self.run_with(change)
+        self.assertEqual(errors, [
+            "Water heater 1: no Device_Pressure_Drop_PSI entered, counted as "
+            "0 psi."])
+
+    def test_an_unknown_device_is_named(self):
+        def change(g):
+            g.nodes[21].kind = water_graph.KIND_ACCESSORY
+            g.nodes[21].family_name = "Y Strainer"
+        _point, errors = self.run_with(change)
+        self.assertEqual(errors, [
+            "21 'Y Strainer': not priced, no Device_Pressure_Drop_PSI and not "
+            "a known valve."])
+
+    def test_sizes_with_no_table_value_are_named(self):
+        def change(g):
+            g.nodes[20].diameter_inches = 9.0
+        point, errors = self.run_with(change)
+        self.assertIn(20, point["circuits"][0]["unpriced"])
+        self.assertTrue([t for t in errors if t.startswith(
+            "The pump head counts") and "20" in t], errors)
+
+    def test_a_circuit_setter_is_charged_once(self):
+        plain, _errors = self.run_with()
+
+        def setter(drop):
+            def change(g):
+                g.nodes[21].kind = water_graph.KIND_ACCESSORY
+                g.nodes[21].family_name = "RJA - Circuit Setter - 0.5-2 Inch"
+                g.nodes[21].device_drop_psi = drop
+            return change
+        for drop in (None, 3.0):
+            point, errors = self.run_with(setter(drop))
+            circuit = water_pump.index_circuit(point)
+            self.assertEqual((circuit["setter_psi"], circuit["device_psi"]),
+                             (1.0, 2.0), drop)
+            self.assertEqual(errors, [])
+
+    def setters(self, drops):
+        """Setters with these drops on the return tee (21, shared by both
+        legs) and on the supply tee (11)."""
+        def change(g):
+            for nid, drop in zip((21, 11), drops):
+                g.nodes[nid].kind = water_graph.KIND_ACCESSORY
+                g.nodes[nid].family_name = "RJA - Circuit Setter"
+                g.nodes[nid].device_drop_psi = drop
+        return self.run_with(change)
+
+    def test_a_second_circuit_setter_is_a_device(self):
+        point, errors = self.setters((3.0, 4.0))
+        circuit = water_pump.index_circuit(point)
+        self.assertEqual((circuit["setter_psi"], circuit["device_psi"]),
+                         (1.0, 6.0))         # heater 2.0, second setter 4.0
+        self.assertEqual(errors, [])
+        _point, errors = self.setters((3.0, None))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("11 'RJA - Circuit Setter': not priced", errors[0])
+
+    def equipment(self, drop, name="Air Separator", nid=21,
+                  kind=water_graph.KIND_PUMP):
+        def change(g):
+            g.nodes[23].family_name = "HWCP"
+            g.nodes[nid].kind = kind
+            g.nodes[nid].family_name = name
+            g.nodes[nid].device_drop_psi = drop
+        return self.run_with(change)
+
+    def test_equipment_that_looks_like_a_pump_is_counted_or_named(self):
+        for kind in (water_graph.KIND_PUMP, water_graph.KIND_EQUIPMENT,
+                     water_graph.KIND_UNKNOWN):
+            for nid in (21, 11):
+                point, errors = self.equipment(1.5, nid=nid, kind=kind)
+                self.assertEqual(
+                    water_pump.index_circuit(point)["device_psi"], 3.5)
+                self.assertEqual(errors, [])
+                _point, errors = self.equipment(None, nid=nid, kind=kind)
+                self.assertEqual(len(errors), 1, (kind, nid))
+                self.assertIn("{} 'Air Separator': not priced".format(nid),
+                              errors[0])
+
+    def test_the_right_one_is_taken_as_the_pump(self):
+        # 21 comes before 23 on the return. (name and drop of 21, name of 23,
+        # what is said, device psi with the heater's 2.0)
+        for tank, drop, pump, said, psi in (
+                ("Heat Pump Buffer Tank", None, "HWCP", "21 'Heat Pump", 2.0),
+                ("Air Separator", 1.5, "ecocircXL", None, 3.5)):
+            def change(g):
+                g.nodes[21].kind = water_graph.KIND_PUMP
+                g.nodes[21].family_name = tank
+                g.nodes[21].device_drop_psi = drop
+                g.nodes[23].family_name = pump
+            point, errors = self.run_with(change)
+            self.assertEqual(
+                water_pump.index_circuit(point)["device_psi"], psi)
+            if said is None:
+                self.assertEqual(errors, [])
+            else:
+                self.assertEqual(len(errors), 1)
+                self.assertIn(said, errors[0])
+
+    def test_the_pump_itself_is_never_named(self):
+        for name in ("HWCP", "Circulation Pump", "Grundfos UP15"):
+            def change(g):
+                g.nodes[23].family_name = name
+            _point, errors = self.run_with(change)
+            self.assertEqual(errors, [], name)
+
+    def test_another_device_keeps_its_own_drop(self):
+        def change(g):
+            g.nodes[21].kind = water_graph.KIND_ACCESSORY
+            g.nodes[21].family_name = "Y Strainer"
+            g.nodes[21].device_drop_psi = 3.0
+        point, errors = self.run_with(change)
+        self.assertEqual(
+            water_pump.index_circuit(point)["device_psi"], 5.0)
+        self.assertEqual(errors, [])
 
 
 class SplitReturnTests(unittest.TestCase):

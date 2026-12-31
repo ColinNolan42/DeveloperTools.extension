@@ -116,6 +116,16 @@ class Sheet(object):
 
     def __init__(self, type_id):
         self.type_id, self.Name, self._number = type_id, "", "A999"
+        self.listed = 1
+
+    def get_Parameter(self, _which):
+        if self.listed is None:
+            return None
+
+        class Param(object):
+            Set = staticmethod(lambda v: setattr(self, "listed", v))
+            AsInteger = staticmethod(lambda: self.listed)
+        return Param
 
     @property
     def Id(self):
@@ -146,7 +156,8 @@ class SheetTests(unittest.TestCase):
             (wd, "Viewport"), (wd, "_Style"), (wd, "_new_drafting_view"),
             (wd, "_hide_viewport_title"), (wd, "_title_block_type_id"),
             (wd, "FilteredElementCollector"), (wd, "ViewSheet"),
-            (wd, "BuiltInCategory"), (wpr, "Transaction"),
+            (wd, "BuiltInCategory"), (wd, "BuiltInParameter"),
+            (wpr, "Transaction"), (wpr, "TransactionStatus"),
             (wpr, "FilteredElementCollector"), (wpr, "duct_perf_run"),
             (wpr, "revit_helpers"))]
 
@@ -184,13 +195,34 @@ class SheetTests(unittest.TestCase):
         class Tx(object):
             log = []
 
+            keeps, breaks = "Committed", False
+
             def __init__(self, _doc, _name=None):
-                pass
-            Start = lambda self: None
-            Commit = lambda self: Tx.log.append("commit")
-            RollBack = lambda self: Tx.log.append("rollback")
+                self.open = False
+            HasStarted = lambda self: True
+            HasEnded = lambda self: not self.open
+
+            def Start(self):
+                self.open = True
+
+            def end(self, how):
+                if not self.open:
+                    raise ValueError("already ended")
+                self.open = False
+                Tx.log.append(how)
+
+            def Commit(self):
+                self.end("commit")
+                if Tx.breaks:
+                    raise ValueError("commit broke")
+                return Tx.keeps
+
+            def RollBack(self):
+                self.end("rollback")
         self.tx = Tx
         wpr.Transaction = Tx
+        wpr.TransactionStatus = PT(Committed="Committed")
+        wd.BuiltInParameter = PT(SHEET_SCHEDULED="listed")
         self.existing = []
         wpr.FilteredElementCollector = lambda _d: PT(
             OfClass=lambda _c: [PT(SheetNumber=n) for n in self.existing])
@@ -339,6 +371,45 @@ class SheetTests(unittest.TestCase):
         self.assertNotIn("Created", text)
         self.assertEqual(self.made, (None, self.views[0]))
         self.assertEqual(self.tx.log, ["commit"])
+
+    def test_the_sheet_stays_out_of_the_sheet_list(self):
+        text = self.make()
+        self.assertEqual(self.sheets[0].listed, 0)
+        self.assertNotIn("Appears In Sheet List", text)
+
+    def test_filing_the_sheet_does_not_put_it_back_on_the_list(self):
+        def file_it(_doc, sheet, _like):
+            sheet.listed = 1
+        wpr.revit_helpers.file_like_source_sheet = file_it
+        self.make()
+        self.assertEqual(self.sheets[0].listed, 0)
+
+    def test_a_commit_that_breaks_is_said(self):
+        self.tx.breaks = True
+        text = self.make()
+        self.assertIn("The sheet failed: commit broke", text)
+        self.assertNotIn("Created", text)
+
+    def test_a_sheet_that_cannot_be_taken_off_the_list_is_said(self):
+        start = Sheet.__init__
+
+        def unlisted(sheet, type_id):
+            start(sheet, type_id)
+            sheet.listed = None
+        Sheet.__init__ = unlisted
+        try:
+            text = self.make()
+        finally:
+            Sheet.__init__ = start
+        self.assertIn("Created sheet **WP-01**", text)
+        self.assertIn("Turn off Appears In Sheet List", text)
+
+    def test_a_sheet_revit_did_not_keep_is_not_claimed(self):
+        self.tx.keeps = "RolledBack"
+        text = self.make()
+        self.assertNotIn("Created", text)
+        self.assertIn("Revit did not keep the sheet", text)
+        self.assertIsNone(self.made)
 
     def test_no_results_makes_no_sheet(self):
         text = self.make(plans=[], results=False, wsfu=False, failing=0,

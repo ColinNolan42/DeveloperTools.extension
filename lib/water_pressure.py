@@ -83,11 +83,6 @@ _VALVE_WORDS = (("mixing", "ball"),
                 ("butterfly", "butterfly"), ("ball", "ball"),
                 ("gate", "gate"), ("check", "check"))
 
-# A pressure reducing valve holds its set pressure downstream, so it is not a
-# fixed loss. Outlets behind one are reported, not judged.
-_PRV_WORDS = ("pressure reducing", "pressure regulating", "prv",
-              "reducing valve")
-
 # 2024 IPC Table 604.3, pages 6-27 and 6-28: flow pressure (psi) at the
 # fixture supply outlet. Matched to the RJA water fixture Types by words in
 # the Type name, first match wins.
@@ -227,19 +222,54 @@ def classify_fitting(node, from_id, to_id):
 
 def valve_kind(node):
     """Valve kind from the accessory's family/type name, or None."""
-    text = "{} {}".format(getattr(node, "family_name", "") or "",
-                          getattr(node, "type_name", "") or "").lower()
+    text = _names(node).lower()
     for word, kind in _VALVE_WORDS:
         if word in text:
             return kind
     return None
 
 
+_OTHER_REGULATORS = ("flow", "temperature", "mixing", "vacuum")
+_PRESSURE_WORDS = ("prv", "pressure reduc", "pressure regulat",
+                   "reducing valve")
+
+
+def _names(node):
+    return "{} {}".format(getattr(node, "family_name", "") or "",
+                          getattr(node, "type_name", "") or "")
+
+
 def is_prv(node):
-    """True for a pressure reducing valve, from its family/type name."""
-    text = "{} {}".format(getattr(node, "family_name", "") or "",
-                          getattr(node, "type_name", "") or "").lower()
-    return any(word in text for word in _PRV_WORDS)
+    """True for a pressure reducing valve, from its family/type name. It holds
+    its set pressure downstream, so it is not a fixed loss: outlets behind one
+    are reported, not judged. The names are the gas tools' own list. A bare
+    "regulator" is not one when it holds a flow, a temperature or a vacuum, or
+    when it is a maker's name on another valve or an RPZ (Watts Regulator)."""
+    text = _names(node).lower()
+    if (not any(word in text for word in _PRESSURE_WORDS) and
+            (any(word in text for word in _OTHER_REGULATORS) or
+             valve_kind(node) or shared_params.is_backflow(text))):
+        return False
+    return shared_params.accessory_kind(text) == "prv"
+
+
+def is_circuit_setter(node):
+    name = _names(node).lower().replace(" ", "").replace("-", "")
+    return node.kind == water_graph.KIND_ACCESSORY and "circuitsetter" in name
+
+
+def is_named_pump(node):
+    name = _names(node).lower().replace("heat pump", "")
+    return "pump" in name or "hwcp" in name
+
+
+def no_drop_note(node):
+    """The note for a heater or device that counts as 0 psi."""
+    if node.kind == water_graph.KIND_HEATER:
+        return ("Water heater {}: no Device_Pressure_Drop_PSI entered, "
+                "counted as 0 psi".format(node.element_id))
+    return ("{} '{}': not priced, no Device_Pressure_Drop_PSI and not a known "
+            "valve".format(node.element_id, node.family_name))
 
 
 def _connector_to(node, other_id):
@@ -563,17 +593,14 @@ def _outlet(graph, fixture, system, start_psi, origin_z, gpm_by_pipe,
             kind = valve_kind(node)
             size = _first_size(node)
             if kind is None:
-                result.notes.append("{} '{}': not priced, no Device_Pressure_"
-                                    "Drop_PSI and not a known valve".format(
-                                        nid, node.family_name))
+                result.notes.append(no_drop_note(node))
                 continue
         elif node.kind == water_graph.KIND_FIXTURE:
             # A fixture the hot main threads through acts as a tee
             # (Colin, 2026-10-12).
             kind, size = "tee_run", _first_size(node)
         elif node.kind == water_graph.KIND_HEATER:
-            result.notes.append("Water heater {}: no Device_Pressure_Drop_"
-                                "PSI entered, counted as 0 psi".format(nid))
+            result.notes.append(no_drop_note(node))
             continue
         else:
             continue

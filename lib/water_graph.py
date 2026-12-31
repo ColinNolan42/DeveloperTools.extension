@@ -57,6 +57,19 @@ _RETURN_PASSABLE_KINDS = (KIND_FITTING, KIND_ACCESSORY, KIND_PUMP,
                           KIND_EQUIPMENT, KIND_UNKNOWN)
 
 
+def plain_name(value):
+    """A name typed in the model, without the characters the console reads as
+    HTML or as a table. The console prints it as markup, so a name with a tag
+    in it would run. The semicolon goes too: pyRevit reads &clt; and &cgt; as
+    the brackets of a tag."""
+    if not value:
+        return ""
+    text = value if hasattr(value, "replace") else str(value)
+    for mark in "<>[]|;`\r\n\t":
+        text = text.replace(mark, " ")
+    return " ".join(text.split())
+
+
 class WaterNode(object):
     """One element in the water network."""
 
@@ -714,9 +727,9 @@ def _make_node(graph, element, element_id, system):
         node.connectors = connectors
         node.connector_count = len(connectors)
         node.is_water_fixture = True
-        node.fixture_name = revit_helpers.get_parameter_value(
-            element, shared_params.PARAM_FIXTURE_NAME) or \
-            node.type_name or "UNNAMED"
+        node.fixture_name = plain_name(revit_helpers.get_parameter_value(
+            element, shared_params.PARAM_FIXTURE_NAME)) or \
+            plain_name(node.type_name) or "UNNAMED"
         node.cw_wsfu = _as_float(revit_helpers.get_parameter_value(
             element, shared_params.PARAM_CW_FIXTURE_UNITS))
         node.hw_wsfu = _as_float(revit_helpers.get_parameter_value(

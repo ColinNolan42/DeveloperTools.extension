@@ -332,6 +332,50 @@ class TestPathsAndBudget(unittest.TestCase):
         self.assertEqual(len(rows[0]), len(water_pressure.TABLE_COLUMNS))
 
 
+class PrvNameTests(unittest.TestCase):
+
+    def test_every_name_the_gas_tools_know_is_a_prv(self):
+        g, _segs = build()
+        node = add_node(g, 7, water_graph.KIND_ACCESSORY)
+        for name in ("Pressure Reducing Valve", "Pressure Regulating Valve",
+                     "Water Pressure Regulator", "Pressure Reducer",
+                     "Watts PRV", "Reducing Valve"):
+            node.family_name, node.type_name = name, "2"
+            self.assertTrue(water_pressure.is_prv(node), name)
+            node.family_name, node.type_name = "RJA Valve", name
+            self.assertTrue(water_pressure.is_prv(node), name)
+        for name in ("Ball Valve", "RJA - Circuit Setter - 0.5-2 Inch",
+                     "RJA - Check Valve - 0-.375-4 Inch", "Reducing Tee"):
+            node.family_name, node.type_name = name, "2"
+            self.assertFalse(water_pressure.is_prv(node), name)
+
+    def test_other_regulators_are_not(self):
+        g, _segs = build()
+        node = add_node(g, 7, water_graph.KIND_ACCESSORY)
+        node.type_name = "2"
+        for name in ("Flow Regulator", "Flow Regulating Valve",
+                     "Temperature Regulating Mixing Valve", "Vacuum Regulator",
+                     "Thermostatic Mixing Valve", "Balancing Valve",
+                     "Watts Regulator - Ball Valve",
+                     "Watts Regulator - LF009 RPZ"):
+            node.family_name = name
+            self.assertFalse(water_pressure.is_prv(node), name)
+        for name in ("Flow and Pressure Regulating Valve", "High Flow PRV",
+                     "High Flow Reducing Valve", "Watts Regulator LF25AUB"):
+            node.family_name = name
+            self.assertTrue(water_pressure.is_prv(node), name)
+
+    def test_a_circuit_setter_by_any_spelling(self):
+        g, _segs = build()
+        node = add_node(g, 7, water_graph.KIND_ACCESSORY)
+        for name, answer in (("RJA - Circuit Setter - 0.5-2 Inch", True),
+                             ("Bell Gossett CircuitSetter", True),
+                             ("Circuit-Setter", True),
+                             ("Balancing Valve", False)):
+            node.family_name, node.type_name = name, "1"
+            self.assertEqual(water_pressure.is_circuit_setter(node), answer)
+
+
 if __name__ == "__main__":
     _install_revit_stubs()
     unittest.main()
