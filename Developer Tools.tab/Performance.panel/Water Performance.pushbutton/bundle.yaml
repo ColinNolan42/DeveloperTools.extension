@@ -3,7 +3,7 @@ tooltip: >
   Open a floor plan, then pick the RPZ, or on an existing building the tee
   on the existing main or a cold water pipe near it.
   Read only: makes a colored COPY of the plan of each floor the piping is on,
-  with a second sheet for the tables, and writes nothing to the pipes.
+  on a new sheet with the tables beside it, and writes nothing to the pipes.
   Size and velocity: green at the firm table size, yellow at table size but
   computed speed over the limit, red drawn smaller, purple drawn larger,
   gray not judged.

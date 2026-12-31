@@ -198,9 +198,9 @@ def run(doc, uidoc, output, forms):
             "job_number": settings["job_number"],
             "by": settings["by"],
         }, recirc)
-    _make_sheets(doc, output, view, plans, results, stamp,
-                 settings["speed_tolerance"], extra, wsfu, items,
-                 system_errors)
+    _make_sheet(doc, output, view, plans, results, stamp,
+                settings["speed_tolerance"], extra, wsfu, items,
+                system_errors)
     return True
 
 
@@ -870,171 +870,106 @@ def _pump_tables(pumps, settings):
     return tables
 
 
-def _make_sheets(doc, output, source_view, plans, results, stamp, tolerance,
-                 extra_tables, wsfu, items, system_errors):
-    """Two sheets per run (Colin, 2026-12-31: the tables cannot fit inside the
-    border beside a 1/4 in. plan). "WP-01" carries the colored plans and the
-    color legend, "WP-01T" the tables: results, pressure and pump, WSFU
-    take-off. Without colored plans only the tables sheet is made; without a
-    title block the tables stay in drafting views.
+def _make_sheet(doc, output, source_view, plans, results, stamp, tolerance,
+                extra_tables, wsfu, items, system_errors):
+    """One sheet per run, "WP-01": the colored plans on the title block and
+    every table in one drafting view off its left side (Colin, 2026-12-31:
+    one sheet, the tables can sit off it).
 
     plans: [(colored view, floor name)], lowest floor first. More than one are
     stacked top to bottom with the floor name above each, as Duct Performance
     does. wsfu: (graph, sizing, header, recirc) or None. source_view: the plan
     the run started from, or None.
 
-    Each sheet fails on its own and says so; the colored plans are already
-    committed. Returns [(what, sheet or None, [views on it])] for the parts
-    that were made.
+    Its own transaction, so a failed sheet never costs the colored plans.
+    Returns (sheet or None, tables view), or None when nothing was made.
     """
+    if not (plans or results or extra_tables or wsfu is not None or
+            system_errors):
+        output.print_md("Nothing to put on a sheet: the checks ticked gave no "
+                        "results. The reasons are above.")
+        return None
     source_sheet = (revit_helpers.sheet_hosting_view(doc, source_view)
                     if source_view is not None else None)
     source = source_sheet.SheetNumber if source_sheet else "no sheet"
     number = water_drafting.next_sheet_number(
         [s.SheetNumber for s in FilteredElementCollector(doc).OfClass(
             ViewSheet)])
-    # "12-31 0822", from a stamp like 2026-12-31-082227.
-    when = "{} {}".format(stamp[5:10], stamp[11:15])
 
-    def start_sheet(sheet_number, name):
-        """(sheet, border), the sheet None when no title block is loaded."""
-        sheet = water_drafting.new_sheet(doc, sheet_number, name, source_sheet)
-        if sheet is None:
-            return None, None
-        if sheet.SheetNumber != sheet_number:
-            output.print_md("Revit did not take the sheet number {}; the "
-                            "sheet is {}.".format(sheet_number,
-                                                  sheet.SheetNumber))
-        border, read = water_drafting.sheet_border(doc, sheet)
-        if not read:
-            output.print_md(":warning: The title block of sheet {} could not "
-                            "be measured. The layout assumes the RJA 30 x 42 "
-                            "block.".format(sheet.SheetNumber))
-        err = revit_helpers.file_like_source_sheet(doc, sheet, source_sheet)
-        if err:
-            output.print_md("Could not file sheet {} in the sheet browser: "
-                            "{}".format(sheet.SheetNumber, err))
-        return sheet, border
+    title = ["WATER PERFORMANCE - BASIS 2024 IPC, FIRM WSFU TABLE"]
+    flagged = None
+    if results:
+        title.append(_count_line(results))
+        flagged = (water_flagging.COLUMNS,
+                   [water_flagging.row_cells(i) for i in items or []],
+                   water_flagging.REASON_COLUMN)
+    take_off = None
+    if wsfu is not None:
+        graph, sizing, header, recirc = wsfu
+        take_off = (graph, header, sizing, recirc)
+    legend = ([(_COLORS[key], text) for key, text in _legend(tolerance)]
+              if plans else [])
 
-    def plan_sheet():
-        sheet, border = start_sheet(
-            number, "Water Performance - {} - {}".format(source, when))
-        views = [p[0] for p in plans]
-        if sheet is None:
-            return None, []      # the colored views are named already
-        viewports = water_drafting.place_plans(doc, sheet, views)
-        if len(viewports) > 1:
-            duct_perf_run.bind(doc, output)
-            duct_perf_run._layout_level_viewports(
-                sheet, [(vp, p[1]) for vp, p in zip(viewports, plans)],
-                rja_drafting._text_note_type_id(doc))
-        past = water_drafting.past_border(viewports, border)
-        if past:
-            output.print_md("On sheet {} the plan of {} runs past the border. "
-                            "Move it by hand if the sheet is printed.".format(
-                                sheet.SheetNumber,
-                                ", ".join(plans[i][1] for i in past)))
-        legend = water_drafting.build_legend_view(
-            doc, "Water Performance Legend - {}".format(stamp),
-            [(_COLORS[key], text) for key, text in _legend(tolerance)],
-            hvac_graph.solid_fill_pattern_id(doc))
-        if legend is None:
-            output.print_md(":warning: No drafting view type in the project, "
-                            "so sheet {} has no color legend.".format(
-                                sheet.SheetNumber))
-            return sheet, views
-        placed = water_drafting.place_columns(doc, sheet, [legend], border)
-        if water_drafting.covers(placed[0], viewports):
-            output.print_md("On sheet {} the color legend covers part of a "
-                            "plan. Move it by hand.".format(sheet.SheetNumber))
-        return sheet, views + [legend]
-
-    def tables_sheet():
-        title = ["WATER PERFORMANCE - BASIS 2024 IPC, FIRM WSFU TABLE"]
-        flagged = None
-        if results:
-            title.append(_count_line(results))
-            flagged = (water_flagging.COLUMNS,
-                       [water_flagging.row_cells(i) for i in items or []],
-                       water_flagging.REASON_COLUMN)
-        take_off = None
-        if wsfu is not None:
-            graph, sizing, header, recirc = wsfu
-            take_off = (graph, header, sizing, recirc)
-        views = water_drafting.build_result_views(
-            doc, "Water Performance Tables - {}".format(stamp), title,
-            water_system_errors.lines(system_errors or []), flagged,
-            extra_tables, take_off)
-        if not views:
-            raise Exception("no drafting view type in the project")
-        sheet, border = start_sheet(
-            number + "T",
-            "Water Performance Tables - {} - {}".format(source, when))
-        if sheet is None:
-            return None, views
-        viewports = water_drafting.place_columns(doc, sheet, views, border)
-        past = water_drafting.past_border(viewports, border)
-        if past:
-            output.print_md(":warning: {} runs past the border of sheet {}. "
-                            "Move or split it by hand.".format(
-                                ", ".join(duct_perf_run._view_name(views[i])
-                                          for i in past), sheet.SheetNumber))
-        return sheet, views
-
-    plans_part, tables_part = "Plan sheet", "Tables sheet"
-    jobs = [(plans_part, plan_sheet)] if plans else []
-    if results or extra_tables or wsfu is not None or system_errors:
-        jobs.append((tables_part, tables_sheet))
-    if not jobs:
-        output.print_md("Nothing to put on a sheet: the checks ticked gave no "
-                        "results. The reasons are above.")
-        return []
-    lost = ("" if wsfu is None else " The WSFU take-off was not made.")
-    made = []
-    transaction = Transaction(doc, "RJA Tools - Water Performance Sheets")
+    transaction = Transaction(doc, "RJA Tools - Water Performance Sheet")
     transaction.Start()
     try:
-        for what, make in jobs:
-            part = SubTransaction(doc)
-            part.Start()
-            try:
-                sheet, views = make()
-                if sheet is None and not views:
-                    part.RollBack()
-                    continue
-                part.Commit()
-                made.append((what, sheet, views))
-            except Exception as exc:
-                part.RollBack()
-                output.print_md(
-                    ":warning: {} failed: {}. The results above still "
-                    "stand.{}".format(what, str(exc),
-                                      lost if what == tables_part else ""))
-        if made:
-            transaction.Commit()
-        else:
-            transaction.RollBack()
+        tables = water_drafting.build_tables_view(
+            doc, "Water Performance Tables - {}".format(stamp), title,
+            water_system_errors.lines(system_errors or []), flagged,
+            extra_tables, take_off, legend,
+            hvac_graph.solid_fill_pattern_id(doc))
+        if tables is None:
+            raise Exception("no drafting view type in the project")
+        # "12-31 0822", from a stamp like 2026-12-31-082227.
+        sheet = water_drafting.new_sheet(
+            doc, number, "Water Performance - {} - {} {}".format(
+                source, stamp[5:10], stamp[11:15]), source_sheet)
+        if sheet is not None:
+            _fill_sheet(doc, output, sheet, number, plans, tables)
+            err = revit_helpers.file_like_source_sheet(doc, sheet,
+                                                       source_sheet)
+            if err:
+                output.print_md("Could not file sheet {} in the sheet "
+                                "browser: {}".format(sheet.SheetNumber, err))
+        transaction.Commit()
     except Exception as exc:
         transaction.RollBack()
-        output.print_md(":warning: The sheets failed: {}. The results above "
-                        "still stand.{}".format(str(exc), lost))
-        return []
-    sheets = ["{} **{}**{}".format(
-        what, sheet.SheetNumber, " with the WSFU take-off"
-        if what == tables_part and wsfu is not None else "")
-        for what, sheet, _views in made if sheet is not None]
-    if sheets:
-        output.print_md("Created: {}.".format(", ".join(sheets)))
-    for _what, sheet, views in made:
-        if sheet is None:
-            output.print_md(
-                ":warning: No title block is loaded, so no sheet was made. "
-                "The tables are in these drafting views: {}.".format(
-                    ", ".join(duct_perf_run._view_name(v) for v in views)))
-    if not made and plans:
-        output.print_md(":warning: No sheet was made. The colored plans are "
-                        "in the Project Browser.")
-    return made
+        output.print_md(":warning: The sheet failed: {}. The results above "
+                        "still stand{}.{}".format(
+                            str(exc), " and the colored plans are kept"
+                            if plans else "", "" if wsfu is None else
+                            " The WSFU take-off was not made."))
+        return None
+    if sheet is None:
+        output.print_md(":warning: No title block is loaded, so no sheet was "
+                        "made. The tables are in the drafting view {}.".format(
+                            duct_perf_run._view_name(tables)))
+    else:
+        output.print_md("Created sheet **{}**{}.".format(
+            sheet.SheetNumber,
+            " with the WSFU take-off" if wsfu is not None else ""))
+    return sheet, tables
+
+
+def _fill_sheet(doc, output, sheet, number, plans, tables):
+    """Place the plans and the tables on a new sheet."""
+    if sheet.SheetNumber != number:
+        output.print_md("Revit did not take the sheet number {}; the sheet is "
+                        "{}.".format(number, sheet.SheetNumber))
+    box, read = water_drafting.title_block_box(doc, sheet)
+    if not read:
+        output.print_md(":warning: The title block of sheet {} could not be "
+                        "measured. The layout assumes the RJA 30 x 42 "
+                        "block.".format(sheet.SheetNumber))
+    viewports = water_drafting.place_plans(doc, sheet, [p[0] for p in plans],
+                                           box)
+    if len(viewports) > 1:
+        duct_perf_run.bind(doc, output)
+        duct_perf_run._layout_level_viewports(
+            sheet, [(vp, p[1]) for vp, p in zip(viewports, plans)],
+            rja_drafting._text_note_type_id(doc))
+        doc.Regenerate()
+    water_drafting.place_tables(doc, sheet, tables, box, viewports)
 
 
 def _count_line(results):

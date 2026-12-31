@@ -1,6 +1,7 @@
 # -*- coding: ascii -*-
-"""The two sheets of a Water Performance run (Colin, 2026-12-31): plans and
-legend on WP-01, tables in three columns on WP-01T, all inside the border.
+"""The sheet of a Water Performance run (Colin, 2026-12-31: one sheet, the
+tables can sit off it): plans on the title block, every table in one drafting
+view off its left side.
 
 Plain CPython. Drawing is recorded, viewports and sheets are fakes whose
 outline is the real extent of what was drawn.
@@ -145,7 +146,7 @@ class SheetTests(unittest.TestCase):
             (wd, "Viewport"), (wd, "_Style"), (wd, "_new_drafting_view"),
             (wd, "_hide_viewport_title"), (wd, "_title_block_type_id"),
             (wd, "FilteredElementCollector"), (wd, "ViewSheet"),
-            (wd, "BuiltInCategory"), (wpr, "Transaction"), (wpr, "SubTransaction"),
+            (wd, "BuiltInCategory"), (wpr, "Transaction"),
             (wpr, "FilteredElementCollector"), (wpr, "duct_perf_run"),
             (wpr, "revit_helpers"))]
 
@@ -189,7 +190,7 @@ class SheetTests(unittest.TestCase):
             Commit = lambda self: Tx.log.append("commit")
             RollBack = lambda self: Tx.log.append("rollback")
         self.tx = Tx
-        wpr.Transaction = wpr.SubTransaction = Tx
+        wpr.Transaction = Tx
         self.existing = []
         wpr.FilteredElementCollector = lambda _d: PT(
             OfClass=lambda _c: [PT(SheetNumber=n) for n in self.existing])
@@ -232,128 +233,118 @@ class SheetTests(unittest.TestCase):
         self.out = start._Output()
         self.printed = []
         self.out.print_md = self.printed.append
-        self.made = wpr._make_sheets(
+        self.made = wpr._make_sheet(
             self.doc, self.out, view, list(plans),
             dict((i.number, i.result) for i in items),
             "2026-12-31-082227", 0.1, pressure, take_off, items,
             [("WARNING", "w")] if errors else [])
         return "\n".join(self.printed)
 
-    def on(self, number):
-        return [v for v in Viewport.made if v.sheet == number]
+    def tables(self):
+        return [v for v in Viewport.made if isinstance(v.view, View)][0]
 
-    def test_two_sheets_short_numbers_and_the_time_in_the_name(self):
+    def plans(self):
+        return [v for v in Viewport.made if not isinstance(v.view, View)]
+
+    def drawn(self):
+        return [t[2] for v in self.views for t in v.texts]
+
+    def test_one_sheet_a_short_number_and_the_time_in_the_name(self):
         text = self.make()
-        self.assertEqual([s.SheetNumber for s in self.sheets],
-                         ["WP-01", "WP-01T"])
-        self.assertEqual(self.sheets[0].Name,
-                         "Water Performance - P201 - 12-31 0822")
-        self.assertIn("Plan sheet **WP-01**, Tables sheet **WP-01T**", text)
-        self.assertIn("**WP-01T** with the WSFU take-off", text)
-        self.assertEqual([(w, sh.SheetNumber, len(v)) for w, sh, v in self.made],
-                         [("Plan sheet", "WP-01", 2), ("Tables sheet", "WP-01T", 3)])
+        self.assertEqual([(sh.SheetNumber, sh.Name) for sh in self.sheets],
+                         [("WP-01", "Water Performance - P201 - 12-31 0822")])
+        self.assertIn("Created sheet **WP-01** with the WSFU take-off.", text)
+        self.assertNotIn("could not be measured", text)
+        self.assertEqual(self.made, (self.sheets[0], self.views[0]))
+        self.assertEqual(self.tx.log, ["commit"])
+
+    def test_every_table_is_in_one_view_top_to_bottom(self):
+        self.make(recirc=RECIRC)
+        self.assertEqual(len(self.views), 1)
+        order = ["SYSTEM ERRORS", "PIPES NEEDING ATTENTION",
+                 "FIXTURE OUTLETS BELOW MINIMUM PRESSURE - 2024 IPC E103.3, "
+                 "TABLE 604.3", "FIRM PIPE SIZING CHART", "DESIGN LOAD",
+                 "WATER SUPPLY FIXTURE UNITS*",
+                 "HOT WATER RECIRCULATION SIZING", "COLOR LEGEND"]
+        tops = [[t[1] for t in self.views[0].texts if t[2] == title][0]
+                for title in order]
+        self.assertEqual(tops, sorted(tops, reverse=True))
+
+    def test_the_next_free_number(self):
+        self.existing = ["WP-01", "wp-02", "WP-TB-01-2026", "WP-03T"]
+        self.make()
+        self.assertEqual(self.sheets[0].SheetNumber, "WP-03")
+
+    def test_the_tables_sit_left_of_the_title_block_tops_level(self):
+        self.make(recirc=RECIRC)
+        left, bottom, right, top = self.tables().rect()
+        self.assertAlmostEqual(right, BOX[0] - 0.20)
+        self.assertAlmostEqual(top, BOX[3])
+
+    def test_they_follow_a_title_block_drawn_from_its_corner(self):
+        # The GEM Studio block on bench TB-02C starts at 0, not -0.5.
+        self.make()
+        rja = self.plans()[0].center
+        self.assertAlmostEqual(rja.X, 1.201)     # where Duct Performance puts it
+        self.assertAlmostEqual(rja.Y, 1.212)
+        Viewport.made, self.views = [], []
+        self.new_box = (0.0, 0.0, 3.5, 2.5)
+        self.make()
+        self.assertAlmostEqual(self.tables().rect()[2], -0.20)
+        self.assertAlmostEqual(self.plans()[0].center.X, 1.701)
+
+    def test_a_plan_wider_than_the_sheet_pushes_them_out(self):
+        Viewport.plan_size = (5.0, 1.44)
+        self.make()
+        plan = self.plans()[0].rect()
+        self.assertLess(plan[0], BOX[0])
+        self.assertAlmostEqual(self.tables().rect()[2], plan[0] - 0.20)
+
+    def test_without_colored_plans_the_tables_go_on_the_sheet(self):
+        self.make(plans=[], results=False)
+        self.assertNotIn("PIPES NEEDING ATTENTION", self.drawn())
+        self.assertNotIn("COLOR LEGEND", self.drawn())
+        self.assertIn("SYSTEM ERRORS", self.drawn())
+        left, _b, right, top = self.tables().rect()
+        self.assertAlmostEqual(left, BOX[0] + 0.17)
+        self.assertAlmostEqual(top, BOX[3] - 0.08)
 
     def test_the_title_block_is_the_one_on_the_source_sheet(self):
         self.make()
-        self.assertEqual([sh.type_id for sh in self.sheets], ["P201 block"] * 2)
-        self.sheets = []
-        self.source = None
+        self.assertEqual(self.sheets[0].type_id, "P201 block")
+        self.sheets, self.source = [], None
         self.make()
-        self.assertEqual([sh.type_id for sh in self.sheets], ["first"] * 2)
+        self.assertEqual(self.sheets[0].type_id, "first")
 
     def test_a_run_with_no_source_view_still_makes_its_sheet(self):
         self.make(plans=[], results=False, view=None)
         self.assertEqual(self.sheets[0].Name,
-                         "Water Performance Tables - no sheet - 12-31 0822")
+                         "Water Performance - no sheet - 12-31 0822")
 
     def test_a_refused_number_is_said(self):
-        Sheet.refused = ("WP-01T",)
-        self.assertIn("did not take the sheet number WP-01T; the sheet is A999",
+        Sheet.refused = ("WP-01",)
+        self.assertIn("did not take the sheet number WP-01; the sheet is A999",
                       self.make())
 
     def test_a_block_that_cannot_be_measured_is_said(self):
         self.new_box = None
-        self.assertIn("title block of sheet WP-01T could not be measured",
+        self.assertIn("title block of sheet WP-01 could not be measured",
                       self.make())
 
-    def test_a_smaller_title_block_is_measured_not_assumed(self):
-        self.new_box = (-0.5, 0.0, 2.4, 1.9)
-        text = self.make()
-        self.assertNotIn("could not be measured", text)
-        self.assertIn("runs past the border of sheet WP-01T", text)
-        self.assertAlmostEqual(self.on("WP-01T")[0].rect()[3], 1.9 - 0.08)
-
-    def test_no_title_block_keeps_the_tables_in_drafting_views(self):
+    def test_no_title_block_keeps_the_tables_in_their_view(self):
         self.block_types = []
         text = self.make()
         self.assertIn("No title block is loaded", text)
-        self.assertIn("WSFU Take-Off", text)
-        self.assertNotIn("Created:", text)
-        self.assertEqual([(w, sh, len(v)) for w, sh, v in self.made],
-                         [("Tables sheet", None, 3)])
-        self.assertEqual(self.tx.log, ["rollback", "commit", "commit"])
+        self.assertIn("drafting view Water Performance Tables - ", text)
+        self.assertNotIn("Created", text)
+        self.assertEqual(self.made, (None, self.views[0]))
+        self.assertEqual(self.tx.log, ["commit"])
 
     def test_no_results_makes_no_sheet(self):
         text = self.make(plans=[], results=False, wsfu=False, failing=0,
                          errors=False)
-        self.assertEqual((self.sheets, self.made), ([], []))
+        self.assertEqual((self.sheets, self.made), ([], None))
         self.assertIn("Nothing to put on a sheet", text)
-
-    def test_the_next_free_number_skips_a_pair_in_use(self):
-        self.existing = ["WP-01", "WP-01T", "wp-02t", "WP-TB-01-2026"]
-        self.make()
-        self.assertEqual([s.SheetNumber for s in self.sheets],
-                         ["WP-03", "WP-03T"])
-
-    def test_everything_sits_inside_the_border_without_overlap(self):
-        text = self.make(recirc=RECIRC)
-        self.assertNotIn("runs past", text)
-        self.assertNotIn("covers part", text)
-        self.assertIn("HOT WATER RECIRCULATION SIZING",
-                      [t[2] for v in self.views for t in v.texts])
-        for number, count in (("WP-01", 2), ("WP-01T", 3)):
-            rects = [v.rect() for v in self.on(number)]
-            self.assertEqual(len(rects), count)
-            for r in rects:
-                self.assertGreaterEqual(r[0], BOX[0] + 0.13)
-                self.assertGreaterEqual(r[1], BOX[1] + 0.04)
-                self.assertLessEqual(r[2], 2.72)     # left of the logo column
-                self.assertLessEqual(r[3], BOX[3] - 0.07)
-            for i, a in enumerate(rects):
-                for b in rects[i + 1:]:
-                    self.assertTrue(a[2] <= b[0] or b[2] <= a[0] or
-                                    a[3] <= b[1] or b[3] <= a[1], (a, b))
-
-    def test_a_long_list_that_leaves_the_sheet_is_named(self):
-        self.assertIn("runs past the border of sheet WP-01T",
-                      self.make(rows=80))
-
-    def test_a_table_over_the_title_column_is_named(self):
-        # Ends inside the title block's outer edge but on its title column.
-        text = self.make(fixture="X" * 75)
-        ends = self.on("WP-01T")[-1].rect()[2]
-        self.assertTrue(2.72 < ends < BOX[2], ends)
-        self.assertIn("runs past the border of sheet WP-01T", text)
-
-    def test_a_floor_past_the_border_is_named(self):
-        def stack(_sheet, vps, _type):
-            vps[1][0].SetBoxCenter(XYZ(1.2, -0.36))
-        wpr.duct_perf_run._layout_level_viewports = stack
-        text = self.make(plans=[("a", "FIRST FLOOR"), ("b", "SECOND FLOOR")])
-        self.assertIn("the plan of SECOND FLOOR runs past the border", text)
-
-    def test_a_plan_under_the_legend_is_said(self):
-        Viewport.plan_size = (2.9, 2.3)
-        self.assertIn("legend covers part of a plan", self.make())
-
-    def test_a_missing_legend_is_said(self):
-        saved, wd.build_legend_view = wd.build_legend_view, lambda *_a: None
-        try:
-            text = self.make()
-        finally:
-            wd.build_legend_view = saved
-        self.assertIn("sheet WP-01 has no color legend", text)
-        self.assertIn("Plan sheet **WP-01**", text)
 
     def test_no_cell_text_is_wider_than_its_column(self):
         self.make()
@@ -369,27 +360,27 @@ class SheetTests(unittest.TestCase):
 
     def test_the_reason_wraps_and_its_row_grows(self):
         self.make(rows=1)
-        texts = [t[2] for t in self.views[1].texts]
+        texts = [t[2] for t in self.views[0].texts]
         reason = wf.row_cells(self.item(1))[2]
         self.assertEqual(reason, LONG)
         pieces = [t for t in texts if t and t in LONG and len(t) > 12]
         self.assertGreater(len(pieces), 1)
         self.assertEqual(" ".join(pieces), LONG)
-        ys = [t[1] for t in self.views[1].texts if t[2] in pieces]
+        ys = [t[1] for t in self.views[0].texts if t[2] in pieces]
         self.assertAlmostEqual(ys[0] - ys[1], rd.TEXT_H)
 
     def test_number_columns_are_centred_and_the_reason_reads_left(self):
         self.make(rows=1)
-        align = dict((t[2], t[4]) for t in self.views[1].texts)
+        align = dict((t[2], t[4]) for t in self.views[0].texts)
         self.assertEqual(align["FPS"], "center")
         self.assertEqual(align["8.8"], "center")
         self.assertEqual(align["REASON"], "left")
 
     def test_the_band_is_as_wide_as_the_table_under_it(self):
-        self.make()
-        view = self.views[2]                     # pressure and pump
-        band = view.fills[0]
-        self.assertAlmostEqual(band[2], max(f[2] for f in view.fills))
+        self.make(fixture="X" * 75, wsfu=False, results=False)
+        fills = self.views[0].fills
+        band = [f for f in fills if f[4] == rd.RJA_BLUE][-2]    # pressure
+        self.assertAlmostEqual(band[2], max(f[2] for f in fills))
 
     def test_floors_are_stacked_with_their_names(self):
         self.make(plans=[("a", "FIRST FLOOR"), ("b", "SECOND FLOOR")])
@@ -401,27 +392,19 @@ class SheetTests(unittest.TestCase):
         self.make()
         self.assertEqual(self.stacked, [])       # one floor keeps its centre
 
-    def test_without_colored_plans_only_the_tables_sheet(self):
-        text = self.make(plans=[], results=False)
-        self.assertEqual([s.SheetNumber for s in self.sheets], ["WP-01T"])
-        self.assertNotIn("PIPES NEEDING ATTENTION",
-                         [t[2] for v in self.views for t in v.texts])
-        self.assertIn("SYSTEM ERRORS",
-                      [t[2] for v in self.views for t in v.texts])
-        self.assertIn("Tables sheet **WP-01T**", text)
-
-    def test_a_failed_tables_sheet_keeps_the_plan_sheet(self):
+    def test_a_failed_sheet_says_what_was_lost(self):
         def fail(*_a):
             raise ValueError("boom")
-        saved, wd.build_result_views = wd.build_result_views, fail
+        saved, wd.build_tables_view = wd.build_tables_view, fail
         try:
             text = self.make()
         finally:
-            wd.build_result_views = saved
-        self.assertIn("Tables sheet failed: boom", text)
+            wd.build_tables_view = saved
+        self.assertIn("The sheet failed: boom", text)
+        self.assertIn("the colored plans are kept", text)
         self.assertIn("The WSFU take-off was not made", text)
-        self.assertIn("Created: Plan sheet **WP-01**.", text)
-        self.assertEqual(self.tx.log[-3:], ["commit", "rollback", "commit"])
+        self.assertNotIn("Created", text)
+        self.assertEqual((self.tx.log, self.made), (["rollback"], None))
 
 
 class LeaderTests(unittest.TestCase):

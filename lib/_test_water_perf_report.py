@@ -53,7 +53,7 @@ class ReportTests(unittest.TestCase):
     def setUp(self):
         self.saved = dict((n, getattr(wpr, n)) for n in (
             "ui_helpers", "water_run", "console_report", "_floors_or_open_plan",
-            "_make_colored_views", "_make_sheets",
+            "_make_colored_views", "_make_sheet",
             "_read_levels", "_read_device_drops"))
         self.build = wpr.water_graph.build_water_network
         self.analyze = wpr.water_pressure.analyze
@@ -103,7 +103,7 @@ class ReportTests(unittest.TestCase):
         def sheets(_doc, _out, _view, plans, _results, _stamp, _tol, extra,
                    _wsfu, _items, errors):
             self.sheet.update(tables=extra, errors=errors, plans=plans)
-        wpr._make_sheets = sheets
+        wpr._make_sheet = sheets
         done = wpr.run(start._Doc(start._Plan()), None, self.out, Forms)
         self.assertTrue(done)
         return self.out.text()

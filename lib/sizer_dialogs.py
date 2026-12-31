@@ -459,9 +459,9 @@ def _init_recirc(win, return_detection):
 _PERF_BODY = (
     _section('Checks', 10) +
     _hint('Read only: nothing is written to the pipes. Tick at least one. The '
-          'results go on a new tables sheet; with Pipe size and velocity '
-          'ticked, a plan sheet carries a colored copy of the plan of each '
-          'floor the piping is on, and the color legend.', '0,0,0,6') +
+          'results go on a new sheet; with Pipe size and velocity ticked, that '
+          'sheet carries a colored copy of the plan of each floor the piping '
+          'is on, with the tables beside it.', '0,0,0,6') +
     '<CheckBox x:Name="cb_velocity" IsChecked="True"'
     ' Content="Pipe size and velocity"/>'
     '<StackPanel Orientation="Horizontal" Margin="20,4,0,0">'
@@ -510,9 +510,9 @@ _PERF_BODY = (
           '0,4,0,0') +
     '</StackPanel>' +
     '<CheckBox x:Name="cb_wsfu" IsChecked="True" Content="WSFU Calculations"'
-    ' Margin="0,6,0,0" ToolTip="The take-off goes on the tables sheet. It does not print in the pyRevit window."/>' +
+    ' Margin="0,6,0,0" ToolTip="The take-off goes on the sheet. It does not print in the pyRevit window."/>' +
     _hint('Puts the water supply fixture unit take-off on the Water Performance '
-          'tables sheet, beside the results.',
+          'sheet, under the other tables.',
           '20,0,0,0') +
 
     _PROJECT_XAML +
