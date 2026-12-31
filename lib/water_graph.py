@@ -1219,10 +1219,8 @@ def apply_return_system_types(graph, return_system_type_ids):
                 continue
             if (cold in member.parent_by_system or
                     member.children_by_system.get(cold)):
-                fed = list(graph.descendants(member_id, cold))
-                heaters = [nid for nid in fed
-                           if graph.nodes[nid].kind == KIND_HEATER]
-                ties.append((0 if heaters else 1, len(fed), member_id))
+                heaters, fed = heaters_fed(graph, member_id)
+                ties.append((0 if heaters else 1, fed, member_id))
         feeds_none, _fed, tie_in = min(ties) if ties else (1, 0, None)
         if feeds_none:
             # A fitting on a heater's hot outlet is a better end than a cold
@@ -1250,6 +1248,43 @@ def apply_return_system_types(graph, return_system_type_ids):
               "end found.".format(len(graph.return_roots),
                                   len(graph.return_unrooted)))
     return adjacency
+
+
+def heaters_fed(graph, element_id):
+    """(water heaters, count of elements) an element feeds with cold water. A
+    heater counts itself.
+
+    A return usually lands on the reducer at the branch of a cold tee, or on a
+    short stub off it, which feeds nothing. What feeds that is then looked at
+    in turn, until it feeds a heater. It stops at anything that feeds
+    something else, such as the tee to a sink, and at a mixing valve, which is
+    on the hot supply too.
+    """
+    cold = shared_params.SYSTEM_DOMESTIC_COLD_WATER
+    count, seen, current_id = None, set(), element_id
+    while current_id in graph.nodes and current_id not in seen:
+        # The cold walk can step from the reducer into the return pipe itself.
+        fed, queue = set(), [current_id]
+        while queue:
+            for nid in graph.nodes[queue.pop()].children_by_system.get(
+                    cold, []):
+                if (nid in graph.nodes and nid not in fed and
+                        nid not in seen and
+                        not is_return_pipe(graph, graph.nodes[nid])):
+                    fed.add(nid)
+                    queue.append(nid)
+        heaters = set(nid for nid in fed | set([current_id])
+                      if graph.nodes[nid].kind == KIND_HEATER)
+        if count is None:
+            count = len(fed)
+        if heaters:
+            return heaters, len(fed)
+        parents = graph.nodes[current_id].parent_by_system
+        if fed or shared_params.SYSTEM_DOMESTIC_HOT_WATER in parents:
+            break
+        seen.add(current_id)
+        current_id = parents.get(cold)
+    return set(), count or 0
 
 
 def _return_can_enter(graph, node):

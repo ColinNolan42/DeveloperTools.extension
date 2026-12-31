@@ -295,12 +295,7 @@ def _heaters_at(graph, adjacency, start_pipe_id):
 
 
 def _heaters_fed(graph, element_id):
-    """The water heaters an element is, or feeds with cold water."""
-    cold = shared_params.SYSTEM_DOMESTIC_COLD_WATER
-    return set(nid for nid in
-               [element_id] + list(graph.descendants(element_id, cold))
-               if nid in graph.nodes and
-               graph.nodes[nid].kind == water_graph.KIND_HEATER)
+    return water_graph.heaters_fed(graph, element_id)[0]
 
 
 def _to_root(graph, start_pipe_id):

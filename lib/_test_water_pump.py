@@ -175,7 +175,7 @@ class SplitReturnTests(unittest.TestCase):
             gpm, water_performance.inside_diameter_in(0.75))
 
     def test_the_head_does_not_depend_on_which_heater_was_found_first(self):
-        for ends in ("port", "feed"):
+        for ends in ("port", "feed", "reducer", "stub"):
             for union in (None, 24, 26) if ends == "port" else (None,):
                 for runs in ((10.0, 100.0), (100.0, 10.0)):
                     one, two = [self.head(o, runs, ends=ends, union=union)

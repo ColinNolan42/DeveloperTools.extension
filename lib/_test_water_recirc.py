@@ -676,8 +676,10 @@ def build_split_return(ends="port", order=(1, 2), runs=((24, 1), (26, 2)),
     """The loop and branch network with heaters in parallel, its return split
     after the pump: pump(23) -> tee(25) -> one run to each heater.
 
-    ends: "port", each run lands on its heater, or "feed", on a fitting on
-    that heater's cold feed. order: how the walk found the heaters. change:
+    ends: "port", each run lands on its heater, "feed", on the tee in that
+    heater's cold feed, or "reducer", on a reducer at the branch of that tee,
+    which is what Revit draws when the return is smaller, or "stub", on a
+    fitting at the end of a short cold pipe off that tee. order: how the walk found the heaters. change:
     called with the network before the return is laid out.
     """
     g = build_loop_and_branch()
@@ -696,8 +698,20 @@ def build_split_return(ends="port", order=(1, 2), runs=((24, 1), (26, 2)),
         add_node(g, 90 + heater, water_graph.KIND_FITTING, parent=90,
                  system=COLD)
         link(g, 90 + heater, heater, COLD)
-        g.loop_edges.append(
-            (pid, heater if ends == "port" else 90 + heater, HOT))
+        land = heater if ends == "port" else 90 + heater
+        if ends in ("reducer", "stub"):
+            land = 190 + heater
+            behind = 90 + heater
+            if ends == "stub":
+                behind = 290 + heater
+                add_node(g, behind, water_graph.KIND_PIPE, parent=90 + heater,
+                         system=COLD, length_feet=0.5)
+            add_node(g, land, water_graph.KIND_FITTING, parent=behind,
+                     system=COLD)
+            # The cold walk steps from it into the return pipe in Revit.
+            g.nodes[land].children_by_system[COLD] = [pid]
+            g.nodes[pid].parent_by_system[COLD] = land
+        g.loop_edges.append((pid, land, HOT))
     g.heater_ids = list(order)
     if change:
         change(g)
@@ -711,7 +725,7 @@ class TestReturnSplitAfterThePump(unittest.TestCase):
     leg of its own at the minimum flow."""
 
     def test_each_heater_takes_an_equal_share(self):
-        for ends in ("port", "feed"):
+        for ends in ("port", "feed", "reducer", "stub"):
             for order in ((1, 2), (2, 1)):
                 r = water_recirc.analyze(build_split_return(ends, order),
                                          min_gpm=3.0)
@@ -752,7 +766,7 @@ class TestReturnSplitAfterThePump(unittest.TestCase):
 
     def test_the_length_runs_to_the_farthest_heater(self):
         # Loop: 60 + 90 ft, then 10 ft to heater 1 or 12 ft to heater 2.
-        for ends in ("port", "feed"):
+        for ends in ("port", "feed", "reducer", "stub"):
             for order in ((1, 2), (2, 1)):
                 r = water_recirc.analyze(build_split_return(ends, order))
                 self.assertEqual(
@@ -918,6 +932,42 @@ class TestReturnSplitAfterThePump(unittest.TestCase):
             self.assert_full_flow(self.cold_ties(valve_id), [20, 26, 30])
             self.assert_full_flow(self.cold_ties(valve_id, True), [20, 30])
 
+    def test_a_leg_that_starts_at_a_mixing_valve_is_a_leg(self):
+        # Cold main 90 > tee 91 (return tie) > 92 > tee 93 > 94 > heater. The
+        # valve (97) takes cold off tee 91 or 93 and hot off tee 11, and
+        # return pipe 31 starts at it.
+        for tee in (91, 93):
+            for reducer in (False, True):
+                g = build_loop_and_branch()
+                g.nodes[1].children_by_system[HOT].remove(24)
+                for nid, kind, parent in (
+                        (90, water_graph.KIND_PIPE, None),
+                        (91, water_graph.KIND_FITTING, 90),
+                        (92, water_graph.KIND_PIPE, 91),
+                        (93, water_graph.KIND_FITTING, 92),
+                        (94, water_graph.KIND_PIPE, 93),
+                        (96, water_graph.KIND_PIPE, tee),
+                        (97, water_graph.KIND_ACCESSORY, 96)):
+                    add_node(g, nid, kind, parent=parent, system=COLD)
+                link(g, 94, 1, COLD)
+                land = 91
+                if reducer:
+                    land = 191
+                    add_node(g, land, water_graph.KIND_FITTING, parent=91,
+                             system=COLD)
+                g.loop_edges.append((24, land, HOT))
+                hot_pipe(g, 18, 11, 3.0)
+                g.loop_edges.append((18, 97, HOT))
+                hot_pipe(g, 31, 21, 6.0, RETURN_TYPE)
+                g.loop_edges.append((31, 97, HOT))
+                water_graph.apply_return_system_types(g, [RETURN_TYPE])
+                self.assertEqual(g.return_roots, [land], (tee, reducer))
+                r = water_recirc.analyze(g, min_gpm=4.0)
+                self.assertEqual(sorted(l["start_pipe_id"]
+                                        for l in r["legs"]), [20, 30, 31])
+                self.assertEqual([r["pipe_gpm"][p] for p in (22, 24, 31)],
+                                 [12.0, 12.0, 4.0])
+
     def test_a_cold_tie_on_the_main_is_not_the_end_either(self):
         # Fitting 80 is on the cold main, upstream of the heater and a sink.
         g = build_loop_and_branch()
@@ -977,7 +1027,7 @@ class TestReturnSplitAfterThePump(unittest.TestCase):
 
     def test_a_leg_tied_to_the_cold_main_of_both_heaters_is_a_leg(self):
         for order in ((1, 2), (2, 1)):
-            for ends in ("port", "feed"):
+            for ends in ("port", "feed", "reducer", "stub"):
                 for tee in (80, 99):
                     def crossed(g):
                         g.loop_edges.remove((30, 13, HOT))
@@ -992,6 +1042,43 @@ class TestReturnSplitAfterThePump(unittest.TestCase):
                         [r["pipe_gpm"][p] for p in (22, 24, 26)],
                         [12.0, 6.0, 6.0], (order, ends, tee))
                     self.assertEqual(r["total_gpm"], 12.0)
+
+    def beside_the_feed(self, order, ends, change):
+        """A tee (95) joined straight to heater 2's cold tee (92), with a pipe
+        of its own to a sink or a mixing valve."""
+        def lay(g):
+            add_node(g, 95, water_graph.KIND_FITTING, parent=92, system=COLD)
+            add_node(g, 96, water_graph.KIND_PIPE, parent=95, system=COLD)
+            add_node(g, 97, water_graph.KIND_FIXTURE, parent=96, system=COLD,
+                     cw=1.5, hw=0.0, total=1.5, fixture_name="S-1")
+            land = 95
+            if ends == "reducer":
+                land = 98
+                add_node(g, 98, water_graph.KIND_FITTING, parent=95,
+                         system=COLD)
+            change(g, land)
+        return water_recirc.analyze(
+            build_split_return(ends, order, change=lay), min_gpm=6.0)
+
+    def test_a_leg_crossed_onto_a_tee_beside_a_heater_feed_is_a_leg(self):
+        def crossed(g, land):
+            g.loop_edges.remove((30, 13, HOT))
+            g.loop_edges.append((30, land, HOT))
+        for order in ((1, 2), (2, 1)):
+            for ends in ("feed", "reducer"):
+                r = self.beside_the_feed(order, ends, crossed)
+                self.assertEqual([r["pipe_gpm"][p] for p in (22, 24, 26)],
+                                 [12.0, 6.0, 6.0], (order, ends))
+
+    def test_a_mixing_valve_tee_beside_a_heater_feed_is_not_a_heater(self):
+        def valve(g, land):
+            hot_pipe(g, 28, 25, 4.0, RETURN_TYPE)
+            g.loop_edges.append((28, land, HOT))
+        for order in ((1, 2), (2, 1)):
+            for ends in ("feed", "reducer"):
+                r = self.beside_the_feed(order, ends, valve)
+                self.assertEqual([r["pipe_gpm"][p] for p in (24, 26)],
+                                 [9.0, 9.0], (order, ends))
 
     def test_a_drain_on_the_heater_port_is_not_the_outlet(self):
         def drains(g):
