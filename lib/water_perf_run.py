@@ -1,11 +1,12 @@
 # -*- coding: ascii -*-
 # water_perf_run.py
-# The Water Performance pipeline. READ ONLY apart from one duplicated view.
+# The Water Performance pipeline. READ ONLY apart from the colored plan copies.
 #
 #   plan view check -> dialog -> choose RPZ / tee -> pick -> traverse ->
 #   split return -> size (in memory, nothing written) -> judge each pipe
 #   against the firm table ->
-#   copy the active plan view and color it -> print the flagged pipes
+#   copy one plan per floor the piping is on and color it -> print the
+#   flagged pipes
 #
 # Pass/fail is the drawn size against the firm table size. Computed speed is
 # shown, and raises a pipe at table size to yellow. See water_performance.py.
@@ -17,7 +18,7 @@ import re
 
 from Autodesk.Revit.DB import (
     Color, ElementId, FamilySymbol, FilteredElementCollector,
-    OverrideGraphicSettings, StorageType, Transaction, ViewDuplicateOption,
+    OverrideGraphicSettings, SubTransaction, Transaction, ViewDuplicateOption,
     ViewPlan)
 
 import shared_params
@@ -35,6 +36,9 @@ import water_checks
 import water_flagging
 import water_system_errors
 import hvac_graph
+import duct_perf_run
+import duct_perf_console
+import rja_drafting
 import console_report
 import ui_helpers
 
@@ -151,11 +155,13 @@ def run(doc, uidoc, output, forms):
         graph, sizing, recirc, checks, items, pressure, pumps)
 
     stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
-    new_view = None
+    plans = []
     if results:
         fitting_labels = _fitting_labels(graph, results)
-        new_view = _make_colored_view(doc, output, view, graph, results,
-                                      fitting_labels, stamp, items)
+        floors, level_of = _floors_or_open_plan(doc, output, view, graph,
+                                                results)
+        plans = _make_colored_views(doc, output, view, floors, level_of, graph,
+                                    results, fitting_labels, stamp, items)
         _print_report(output, results, sizing, settings["speed_tolerance"],
                       items, system_errors)
     if pressure is not None:
@@ -177,8 +183,8 @@ def run(doc, uidoc, output, forms):
             "job_number": settings["job_number"],
             "by": settings["by"],
         }, recirc)
-    if new_view is not None:
-        _make_sheet(doc, output, view, new_view, results, stamp,
+    if plans:
+        _make_sheet(doc, output, view, plans, results, stamp,
                     settings["speed_tolerance"], extra, wsfu, items,
                     system_errors)
     else:
@@ -339,108 +345,323 @@ def _keynote_symbol(doc, output=None):
         if found is None:
             output.print_md("Keynote symbol 'RJA - Keynote Symbol' (Circle) "
                             "NOT FOUND in the project, so the flagged pipes "
-                            "are not numbered on the plan.")
+                            "are marked with plain (1) text instead.")
         else:
             output.print_md("Keynote symbol found: element {}.".format(
                 revit_helpers.eid_int(found.Id)))
     return found
 
 
-def _on_view_level(view, element):
-    """True when the pipe sits on the level the plan view shows."""
-    try:
-        level = view.GenLevel
-        return (level is None or element.ReferenceLevel is None or
-                element.ReferenceLevel.Id == level.Id)
-    except Exception:
-        return True
+def _level_plan_text(name, view, sheet):
+    """One floor in the console's Plans line."""
+    if view is None:
+        return "{} (new plan)".format(name or "no level")
+    return "{} ({}, {})".format(
+        name or "no level", duct_perf_run._view_name(view),
+        sheet.SheetNumber if sheet is not None else "not on a sheet")
 
 
-def _make_colored_view(doc, output, view, graph, results, fitting_labels,
-                       stamp, items=None):
-    """Copy the active plan view and color the system in the copy.
+def _water_plan_key(template_rank, view, system_rect):
+    """Sort key for the plumbing plans on one floor. First a plan that shows
+    domestic water: RJA has Domestic and Sanitary templates, and a sanitary
+    plan would carry circles and no colored pipe. Then the share of the
+    floor's piping it covers, so an enlarged restroom plan never beats the
+    full floor. Then the domestic template, the open plan's own template, a
+    cropped plan, and the oldest view so a tie always falls the same way."""
+    dpr = duct_perf_run
+    template = view.Document.GetElement(view.ViewTemplateId)
+    name = dpr._view_name(template).upper() if template is not None else ""
+    domestic = "DOMESTIC" in name or "WATER" in name
+    crop = dpr._view_crop_rect(view)
+    share = 1.0
+    if crop is not None and system_rect is not None:
+        area = ((system_rect[2] - system_rect[0]) *
+                (system_rect[3] - system_rect[1]))
+        if area > 0:
+            share = round(dpr._rect_overlap(crop, system_rect) / area, 2)
+    return (domestic or template_rank == 2, share, domestic,
+            template_rank == 2, crop is not None,
+            -revit_helpers.eid_int(view.Id))
 
-    Returns the new view, or None when it could not be made.
+
+def _floor_levels(doc, graph, sheets, active_level):
+    """[(int level id, elevation ft, ElementId)] of the levels that count as
+    floors: the open plan's, those with a floor plan on a sheet, and those a
+    fixture or water heater sits on (a floor whose plan is not on a sheet yet
+    is still a floor). Levels at one elevation are one floor, the first kind
+    in that order winning."""
+    dpr = duct_perf_run
+    found = []
+    if active_level is not None:
+        found.append((0, active_level))
+    _levels, sheeted = dpr._plan_levels(sheets)
+    found.extend((1, doc.GetElement(lid)) for lid in sheeted.values())
+    for node in graph.nodes.values():
+        if node.element is None or getattr(node, "kind", None) not in (
+                water_graph.KIND_FIXTURE, water_graph.KIND_HEATER):
+            continue
+        lid = dpr._elem_level_id(node.element)
+        level = doc.GetElement(lid) if lid is not None else None
+        if level is not None:
+            found.append((2, level))
+    floors = []
+    for _kind, level in sorted(found, key=lambda f: (
+            f[0], float(f[1].Elevation), revit_helpers.eid_int(f[1].Id))):
+        elevation = float(level.Elevation)
+        if all(abs(elevation - other[1]) > dpr.LEVEL_SAME_ELEV_FT
+               for other in floors):
+            floors.append((revit_helpers.eid_int(level.Id), elevation,
+                           level.Id))
+    return floors
+
+
+def _floor_plans(doc, output, active_view, graph, results):
+    """One source plan per floor the judged pipes are on (Colin, 2026-12-31).
+
+    A pipe's floor is its Reference Level. A level that is not a floor
+    (_floor_levels: a leftover, a ceiling or deck level) counts with the floor
+    at its elevation, else the nearest below, and the console says so. The
+    open plan covers its own floor; the plan picker shared with Duct
+    Performance finds the others.
+
+    Returns (floors, level_of). floors: [(int level id or None, level
+    ElementId or None, floor name, source view or None, [pipes on it])],
+    lowest first; a None view means a plan has to be made. level_of: pipe id
+    -> int level id, None for a pipe whose level could not be read.
     """
-    fill_id = hvac_graph.solid_fill_pattern_id(doc)
+    dpr = duct_perf_run
+    dpr.bind(doc, output)
+    sheets = dpr._sheets_by_view()
+    active_level = getattr(active_view, "GenLevel", None)
+    active_id = (revit_helpers.eid_int(active_level.Id)
+                 if active_level is not None else None)
+    known = _floor_levels(doc, graph, sheets, active_level)
+    elevations = [(key, elevation) for key, elevation, _lid in known]
+    id_of = dict((key, lid) for key, _elevation, lid in known)
+
+    def name_of(lid):
+        return dpr._level_name(doc.GetElement(lid))
+
+    level_of = {}
+    level_ids = {}
+    pipes_on = {}
+    drawn_on = {}
+    moved = {}
+    unread = []
+    for eid in results:
+        node = graph.nodes.get(eid)
+        if node is None or node.element is None:
+            continue
+        lid = dpr._elem_level_id(node.element)
+        if lid is None:
+            level_of[eid] = None
+            unread.append(eid)
+            continue
+        key = revit_helpers.eid_int(lid)
+        if key not in drawn_on:
+            pick = dpr._canon_level_pick(
+                float(doc.GetElement(lid).Elevation), elevations)
+            drawn_on[key] = key if pick is None else pick
+            id_of.setdefault(key, lid)
+        pick = drawn_on[key]
+        if pick != key:
+            moved[key] = moved.get(key, 0) + 1
+        level_of[eid] = pick
+        level_ids[pick] = id_of[pick]
+        pipes_on.setdefault(pick, []).append(node.element)
+    for key in sorted(moved):
+        output.print_md("{} pipe(s) on level {} are drawn with {}.".format(
+            moved[key], name_of(id_of[key]), name_of(id_of[drawn_on[key]])))
+    if unread:
+        output.print_md(
+            ":warning: Reference Level NOT FOUND on {} pipe(s), first ids {}. "
+            "They are colored on every plan and marked on the first.".format(
+                len(unread), ", ".join(str(i) for i in sorted(unread)[:5])))
+
+    # The whole system on the open plan's floor: that plan only, as before.
+    if not level_ids or set(level_ids) == set([active_id]):
+        name = dpr._level_name(active_level) if active_level is not None else ""
+        return [(active_id, None, name, active_view, [])], level_of
+
+    rects = dict((lid, dpr._crop_box_xy(dpr._elem_box_points(pipes), 0.0))
+                 for lid, pipes in pipes_on.items())
+    targets, missing = dpr._target_plan_views(
+        active_view, level_ids, sheets, rects, "RJA PLUMBING", _water_plan_key)
+    found = [(lid, view, sheet) for lid, view, sheet in targets]
+    found.extend((lid, None, None) for lid in missing)
+    found.sort(key=lambda f: float(doc.GetElement(f[0]).Elevation))
+    output.print_md("Plans: **{}**".format(", ".join(
+        _level_plan_text(name_of(lid), view, sheet)
+        for lid, view, sheet in found)))
+    floors = []
+    for lid, view, _sheet in found:
+        key = revit_helpers.eid_int(lid)
+        floors.append((key, lid, name_of(lid), view, pipes_on.get(key, [])))
+    return floors, level_of
+
+
+def _floors_or_open_plan(doc, output, active_view, graph, results):
+    """_floor_plans, or the open plan alone when the floors cannot be read, so
+    the report, pressure and pump results are never lost to a bad level."""
+    try:
+        return _floor_plans(doc, output, active_view, graph, results)
+    except Exception as exc:
+        output.print_md(":warning: The floors could not be read, only the "
+                        "open plan is colored: {}".format(str(exc)))
+        return [(None, None, "", active_view, [])], {}
+
+
+def _make_colored_views(doc, output, active_view, floors, level_of, graph,
+                        results, fitting_labels, stamp, items=None):
+    """Copy each floor's plan and color the whole system in every copy, so a
+    riser is colored on each floor that shows it. Numbered circles go on the
+    plan of the row's own floor.
+
+    One transaction, one undo. A floor that fails is taken back on its own
+    and named, and the others are kept. Returns [(view, floor name)].
+    """
+    everything = dict((eid, r.label) for eid, r in results.items())
+    everything.update(fitting_labels)
+    keys = [f[0] for f in floors]
+    template = next((f[3] for f in floors if f[3] is not None), active_view)
+    made = []
 
     transaction = Transaction(doc, "RJA Tools - Water Performance")
     transaction.Start()
     try:
-        new_view = doc.GetElement(
-            view.Duplicate(ViewDuplicateOption.Duplicate))
-        name = "Water Performance - {}".format(stamp)
-        try:
-            new_view.Name = name
-        except Exception:
-            new_view.Name = name + " (2)"
-
-        colored = 0
-        failed = 0
-        everything = {}
-        for eid, result in results.items():
-            everything[eid] = result.label
-        everything.update(fitting_labels)
-
-        for eid, label in everything.items():
-            node = graph.nodes.get(eid)
-            if node is None or node.element is None:
-                continue
-            color = _COLORS[label]
-            ogs = OverrideGraphicSettings()
-            ogs.SetProjectionLineColor(color)
-            ogs.SetSurfaceForegroundPatternColor(color)
-            if fill_id != ElementId.InvalidElementId:
-                ogs.SetSurfaceForegroundPatternId(fill_id)
-            try:
-                new_view.SetElementOverrides(node.element.Id, ogs)
-                colored += 1
-            except Exception as exc:
-                failed += 1
-                output.print_md("Could not color element {}: {}".format(
-                    eid, str(exc)))
-        # Numbered circles on the first pipe of each problem run, so row 3 of
-        # the table is circle 3 in the plan.
+        fill_id = hvac_graph.solid_fill_pattern_id(doc)
         symbol = _keynote_symbol(doc, output)
         if symbol is not None and not symbol.IsActive:
             symbol.Activate()
             doc.Regenerate()
-        for item in items or []:
-            node = graph.nodes.get(item.result.element_id)
-            if node is None or node.element is None:
-                continue
-            if not _on_view_level(view, node.element):
-                continue
+        for index, (key, lid, floor, source, pipes) in enumerate(floors):
+            # A pipe with no level, or one on a floor with no plan here, is
+            # marked on the first plan, so no row loses its circle.
+            mine = [i for i in items or []
+                    if level_of.get(i.result.element_id) == key or
+                    (index == 0 and
+                     level_of.get(i.result.element_id) not in keys)]
+            name = "Water Performance - {}".format(stamp)
+            if len(floors) > 1:
+                name = "{} - {}".format(name, floor or key)
+            part = SubTransaction(doc)
+            part.Start()
             try:
-                point = node.element.Location.Curve.Evaluate(0.5, True)
-                if symbol is not None:
-                    instance = doc.Create.NewFamilyInstance(
-                        point, symbol, new_view)
-                    label = instance.LookupParameter("Label")
-                    if label is not None and not label.IsReadOnly:
-                        if label.StorageType == StorageType.String:
-                            label.Set(str(item.number))
-                        elif label.StorageType == StorageType.Integer:
-                            label.Set(item.number)
-                    else:
-                        output.print_md(
-                            "Keynote {} at pipe {}: 'Label' parameter NOT "
-                            "FOUND or read only, the circle is blank.".format(
-                                item.number, item.result.element_id))
+                view = _color_floor(doc, output, source, template, lid, pipes,
+                                    name, graph, everything, mine, symbol,
+                                    fill_id)
+                part.Commit()
+                made.append((view, floor))
             except Exception as exc:
-                output.print_md("Keynote {} could not be placed at pipe {}: "
-                                "{}".format(item.number,
-                                            item.result.element_id, str(exc)))
-        transaction.Commit()
+                part.RollBack()
+                rows = ", ".join(str(i.number) for i in mine)
+                output.print_md(
+                    ":warning: No colored plan for {}: {}.{}".format(
+                        floor or "the open view", str(exc),
+                        " Table rows not marked on a plan: {}.".format(rows)
+                        if rows else ""))
+        if made:
+            transaction.Commit()
+        else:
+            transaction.RollBack()
     except Exception as exc:
         transaction.RollBack()
-        output.print_md("Colored view failed, nothing was added to the "
+        output.print_md("Colored plans failed, nothing was added to the "
                         "model: {}".format(str(exc)))
-        return None
+        return []
+    return made
 
+
+def _color_floor(doc, output, source, template, level_id, pipes, name, graph,
+                 everything, items, symbol, fill_id):
+    """One floor's colored plan. Raises when the plan cannot be made."""
+    if source is not None:
+        view = doc.GetElement(source.Duplicate(ViewDuplicateOption.Duplicate))
+    else:
+        view = duct_perf_run._create_level_plan(template, level_id)
+        if view is None:
+            raise Exception("no plumbing floor plan is on a sheet for this "
+                            "floor, and Revit would not make one")
+        if not duct_perf_run._crop_to_elements(view, pipes, 5.0):
+            output.print_md(":warning: The new plan **{}** could not be "
+                            "cropped to its piping. Crop it by hand.".format(
+                                name))
+    given = rja_drafting._name_view(view, name)
+    if given is None:
+        given = duct_perf_run._view_name(view)
+        output.print_md(":warning: Revit refused the view name {}. The plan "
+                        "is **{}**, delete it before the next run.".format(
+                            name, given))
+    name = given
+
+    colored = 0
+    failed = 0
+    for eid, label in everything.items():
+        node = graph.nodes.get(eid)
+        if node is None or node.element is None:
+            continue
+        color = _COLORS[label]
+        ogs = OverrideGraphicSettings()
+        ogs.SetProjectionLineColor(color)
+        ogs.SetSurfaceForegroundPatternColor(color)
+        if fill_id != ElementId.InvalidElementId:
+            ogs.SetSurfaceForegroundPatternId(fill_id)
+        try:
+            view.SetElementOverrides(node.element.Id, ogs)
+            colored += 1
+        except Exception as exc:
+            failed += 1
+            output.print_md("Could not color element {}: {}".format(
+                eid, str(exc)))
+
+    # Numbered circles on the first pipe of each problem run, so row 3 of the
+    # table is circle 3 on its floor's plan. A missing one is always named.
+    text_type_id = rja_drafting._text_note_type_id(doc)
+    unplaced = []
+    as_text = {}
+    crop = duct_perf_run._view_crop_rect(view)
+
+    def point_of(element):
+        return element.Location.Curve.Evaluate(0.5, True)
+
+    def outside(point):
+        return crop is not None and not (
+            crop[0] <= point.X <= crop[2] and crop[1] <= point.Y <= crop[3])
+
+    for item in items:
+        eid = item.result.element_id
+        try:
+            point = point_of(graph.nodes[eid].element)
+            if outside(point):
+                placed, why = False, "the pipe is outside the plan's crop"
+            else:
+                placed, why = rja_drafting.place_mark(
+                    doc, view, point, str(item.number), symbol, text_type_id)
+        except Exception as exc:
+            placed, why = False, str(exc)
+        if not placed:
+            unplaced.append((str(item.number), eid, why))
+        elif why:
+            as_text.setdefault(why, []).append(str(item.number))
+    if unplaced:
+        output.print_md(":warning: " +
+                        duct_perf_console.unplaced_text(unplaced, name))
+    for why, numbers in sorted(as_text.items()):
+        output.print_md("Row(s) {} are marked with plain text on {}: {}.".format(
+            ", ".join(numbers), name, why))
+    hidden = 0
+    for pipe in pipes:
+        try:
+            hidden += 1 if outside(point_of(pipe)) else 0
+        except Exception:
+            pass      # no curve to test; its color is still set above
+    if hidden:
+        output.print_md(":warning: {} of {} pipe(s) on this floor are outside "
+                        "the crop of {} and do not show on it.".format(
+                            hidden, len(pipes), name))
     output.print_md("Created view **{}**. Colored {} element(s), {} "
                     "failed.".format(name, colored, failed))
-    return new_view
+    return view
 
 
 def _legend(tolerance):
@@ -638,10 +859,14 @@ def _make_tables_sheet(doc, output, tables, stamp):
                         "{}** (no title block for a sheet).".format(stamp))
 
 
-def _make_sheet(doc, output, source_view, plan_view, results, stamp,
+def _make_sheet(doc, output, source_view, plans, results, stamp,
                 tolerance, extra_tables=None, wsfu=None, items=None,
                 system_errors=None):
-    """Put the colored plan, the flagged table and the legend on a new sheet.
+    """Put the colored plans, the flagged table and the legend on a new sheet.
+
+    plans: [(colored view, floor name)], lowest floor first. More than one are
+    stacked top to bottom with the floor name above each, as Duct Performance
+    does (Colin, 2026-12-31).
 
     wsfu, when given, is (graph, sizing, header, recirc) for the WSFU take-off,
     placed on the same sheet under the flagged table.
@@ -673,6 +898,7 @@ def _make_sheet(doc, output, source_view, plan_view, results, stamp,
             graph, sizing, header, recirc = wsfu
             wsfu_arg = (graph, header, sizing, recirc)
         table_only_h = []
+        plan_vps = []
         table_view, table_h, table_w = water_drafting.build_performance_view(
             doc, "Water Performance Table - {}".format(stamp), summary,
             water_flagging.COLUMNS, rows, legend, fill_id,
@@ -680,14 +906,20 @@ def _make_sheet(doc, output, source_view, plan_view, results, stamp,
             water_system_errors.lines(system_errors or []))
         wsfu_view = table_view if wsfu is not None else None
         sheet = water_drafting.place_plan_and_table(
-            doc, plan_view, table_view, table_h, table_w,
+            doc, plans[0][0], table_view, table_h, table_w,
             "WP-{}-{}".format(source_number, stamp),
             "Water Performance - {} (Sheet)".format(source_number),
-            None, table_only_h[0] if table_only_h else None)
+            None, table_only_h[0] if table_only_h else None,
+            [p[0] for p in plans[1:]], plan_vps)
+        if sheet is not None and len(plan_vps) > 1:
+            duct_perf_run.bind(doc, output)
+            duct_perf_run._layout_level_viewports(
+                sheet, [(vp, p[1]) for vp, p in zip(plan_vps, plans)],
+                rja_drafting._text_note_type_id(doc))
         if sheet is None:
             transaction.RollBack()
             output.print_md("No title block is loaded, so no sheet was made. "
-                            "The colored view is kept.")
+                            "The colored plans are kept.")
             return
         err = revit_helpers.file_like_source_sheet(doc, sheet, source_sheet)
         if err:
@@ -696,7 +928,7 @@ def _make_sheet(doc, output, source_view, plan_view, results, stamp,
         transaction.Commit()
     except Exception as exc:
         transaction.RollBack()
-        output.print_md("Sheet failed, the colored view is kept: {}".format(
+        output.print_md("Sheet failed, the colored plans are kept: {}".format(
             str(exc)))
         return
     output.print_md("Created sheet **{}**{}.".format(

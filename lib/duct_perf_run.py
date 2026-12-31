@@ -4387,6 +4387,11 @@ def _fit_level_view_scale(view):
                         eid_int(view.Id), now, fit, width)
 
 
+# Copies the performance tools made: never a source plan for a new run, and
+# never the reason a level counts as having a plan.
+OUTPUT_PLAN_PREFIXES = ('DUCT PERFORMANCE', 'WATER PERFORMANCE')
+
+
 def _plan_levels(sheets_by_view):
     """([(int level id, elevation ft)], {int level id: ElementId}) of the
     levels with a floor plan placed on a sheet (not a template, a demolition
@@ -4399,7 +4404,7 @@ def _plan_levels(sheets_by_view):
             if sheets_by_view.get(eid_int(v.Id)) is None:
                 continue
             name = _view_name(v).upper()
-            if 'DEMO' in name or name.startswith('DUCT PERFORMANCE'):
+            if 'DEMO' in name or name.startswith(OUTPUT_PLAN_PREFIXES):
                 continue
             out[eid_int(v.GenLevel.Id)] = (float(v.GenLevel.Elevation), v.GenLevel.Id)
         except Exception:
@@ -4464,7 +4469,8 @@ def _view_crop_rect(view):
     return _crop_box_xy([(p.X, p.Y) for p in pts], 0.0)
 
 
-def _target_plan_views(active_view, level_ids, sheets_by_view, level_rects=None):
+def _target_plan_views(active_view, level_ids, sheets_by_view, level_rects=None,
+                       template_prefix='RJA MECHANICAL', plan_key=None):
     """One floor plan per level the traversed ductwork and terminals sit on.
 
     The active view covers its own level when the system is on it. Every
@@ -4478,6 +4484,10 @@ def _target_plan_views(active_view, level_ids, sheets_by_view, level_rects=None)
 
     level_ids: int level id -> ElementId. level_rects: int level id -> model
     XY rectangle of that level's system (None: no overlap test).
+    template_prefix: the discipline's templates; Water Performance passes
+    'RJA PLUMBING' (Colin, 2026-12-31).
+    plan_key: optional (template rank, view, system rectangle) -> sort key,
+    used in place of _plan_rank's order on the plans that qualify.
     Returns ([(level ElementId, view, source sheet or None)], [missing level
     ElementIds]); a missing level gets a plan made in main().
     """
@@ -4506,7 +4516,7 @@ def _target_plan_views(active_view, level_ids, sheets_by_view, level_rects=None)
         if sh is None:
             continue
         name = _view_name(v).upper()
-        if 'DEMO' in name or name.startswith('DUCT PERFORMANCE'):
+        if 'DEMO' in name or name.startswith(OUTPUT_PLAN_PREFIXES):
             continue
         # Dependent views and anything Revit will not duplicate would throw
         # inside the transaction and roll back the whole run.
@@ -4525,11 +4535,13 @@ def _target_plan_views(active_view, level_ids, sheets_by_view, level_rects=None)
             if tid == active_view.ViewTemplateId and tid != ElementId.InvalidElementId:
                 rank = 2
             elif tid != ElementId.InvalidElementId and \
-                    _view_name(doc.GetElement(tid)).upper().startswith('RJA MECHANICAL'):
+                    _view_name(doc.GetElement(tid)).upper().startswith(template_prefix):
                 rank = 1
         except Exception:
             pass
         key = _plan_rank(rank, _view_crop_rect(v), level_rects.get(lid))
+        if key is not None and plan_key is not None:
+            key = plan_key(rank, v, level_rects.get(lid))
         hvac_graph.log.info('plan pick: level %s view %s (%s) key %r', lid, eid_int(v.Id),
                             name, key)
         if key is None:

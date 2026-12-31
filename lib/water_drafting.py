@@ -332,7 +332,8 @@ def build_tables_view(doc, view_name, title, tables):
 
 def place_plan_and_table(doc, plan_view, table_view, table_h, table_w,
                          sheet_number, sheet_name, wsfu_view=None,
-                         table_top_h=None):
+                         table_top_h=None, more_plans=None,
+                         plan_viewports_out=None):
     """New sheet with the colored plan and the table beside it.
 
     Same placement as the Duct Performance sheets (centres hand placed on the
@@ -341,6 +342,11 @@ def place_plan_and_table(doc, plan_view, table_view, table_h, table_w,
 
     wsfu_view, when given, is the WSFU take-off, stacked under the table in
     the same column so the two read as one (Colin, 2026-10-21).
+
+    more_plans: the other floors' colored plans (Colin, 2026-12-31). They are
+    placed at the first plan's centre; the caller stacks them.
+    plan_viewports_out: optional list that receives the plan viewports, the
+    first plan's first.
 
     Returns the ViewSheet, or None when there is no title block.
     """
@@ -363,6 +369,13 @@ def place_plan_and_table(doc, plan_view, table_view, table_h, table_w,
     doc.Regenerate()
     plan_vp.SetBoxCenter(XYZ(1.201, 1.212, 0))
     _hide_viewport_title(doc, plan_vp)
+    plan_vps = [plan_vp]
+    for other in more_plans or []:
+        other_vp = Viewport.Create(doc, sheet.Id, other.Id, XYZ(1.201, 1.212, 0))
+        _hide_viewport_title(doc, other_vp)
+        plan_vps.append(other_vp)
+    if plan_viewports_out is not None:
+        plan_viewports_out.extend(plan_vps)
 
     if table_view is not None:
         # Left edge and bottom pinned, centre derived, because the table
