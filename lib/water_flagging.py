@@ -17,9 +17,11 @@ import water_graph
 import water_performance
 import water_tables
 
-COLUMNS = [("#", 0.045), ("STATUS", 0.080), ("REASON", 0.360),
+COLUMNS = [("#", 0.045), ("STATUS", 0.080), ("REASON", 0.500),
            ("SYSTEM", 0.075), ("SIZE", 0.075), ("REQUIRED SIZE", 0.105),
            ("GPM", 0.060), ("FPS", 0.055)]
+
+REASON_COLUMN = 2        # wraps on the sheet and reads from the left
 
 CONSOLE_COLUMNS = ["#", "Status", "Reason", "System", "Size", "Required size",
                    "GPM", "FPS"]
@@ -213,3 +215,49 @@ def row_cells(item):
         "{:.1f}".format(r.gpm) if r.gpm is not None and not no_load else "-",
         "{:.1f}".format(r.fps) if r.fps is not None else "-",
     ]
+
+
+# Where a circle may sit along its pipe, the middle first.
+_SPOTS = (0.5, 0.3, 0.7, 0.15, 0.85)
+
+
+def mark_spot(start, end, taken, spacing, crop=None):
+    """Where a row's circle goes on the plan, so circles never cover each
+    other where mains run side by side (bench TB-02, 2026-12-31).
+
+    start, end: the pipe's ends in plan, (x, y). taken: circles already on
+    this plan. spacing: closest two circles may sit, model feet. crop: the
+    plan's crop, (min x, min y, max x, max y) or None.
+
+    Returns ((x, y), pipe point, clear): the pipe point is None when the
+    circle sits on the pipe, else the point a leader line runs to. clear is
+    False when every spot tried was taken, so the circle covers another one.
+    None when no part tried of the pipe shows on the plan.
+    """
+    def shows(p):
+        return crop is None or (crop[0] <= p[0] <= crop[2] and
+                                crop[1] <= p[1] <= crop[3])
+
+    def clear(p):
+        return all((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 >=
+                   spacing ** 2 - 1e-9 for q in taken)
+
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    on_pipe = [p for p in ((start[0] + dx * t, start[1] + dy * t)
+                           for t in _SPOTS) if shows(p)]
+    if not on_pipe:
+        return None
+    for p in on_pipe:
+        if clear(p):
+            return p, None, True
+    # Off the pipe, square to it first and then past it (a riser has no
+    # direction in plan: up and down, then sideways).
+    length = (dx * dx + dy * dy) ** 0.5
+    nx, ny = (-dy / length, dx / length) if length > 1e-6 else (0.0, 1.0)
+    base = on_pipe[0]
+    for step in range(1, 9):
+        for ux, uy in ((nx, ny), (-nx, -ny), (ny, -nx), (-ny, nx)):
+            p = (base[0] + ux * spacing * step, base[1] + uy * spacing * step)
+            if shows(p) and clear(p):
+                return p, base, True
+    return base, None, False

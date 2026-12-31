@@ -544,15 +544,6 @@ class TestDraftingLayout(unittest.TestCase):
         self.assertAlmostEqual(expected, 0.79)
         self.assertEqual(len(water_report.WSFU_COLUMNS), 8)
 
-    def test_default_view_name_uses_job_number(self):
-        self.assertEqual(
-            self.wd._default_view_name(
-                {"job_number": "26.000", "date": "2026-09-24"}),
-            "WSFU Take-Off - 26.000 - 2026-09-24")
-        self.assertEqual(
-            self.wd._default_view_name({"job_number": "", "date": "2026-09-24"}),
-            "WSFU Take-Off - 2026-09-24")
-
 
 def _print_report():
     graph = build_demo_system()

@@ -13,11 +13,12 @@
 #
 # IronPython 2.7
 
-from Autodesk.Revit.DB import XYZ, ViewSheet, Viewport
+from Autodesk.Revit.DB import (
+    XYZ, BuiltInCategory, FilteredElementCollector, ViewSheet, Viewport)
 
 # The RJA table look lives in rja_drafting, shared with Duct Performance.
 from rja_drafting import (
-    PAD, ROW_H, TEXT_H, GAP, BAND_H, SUB_BAND_H,
+    PAD, ROW_H, TEXT_H, GAP, BAND_H, SUB_BAND_H, CHAR_W, column_needs,
     _Style, _t, _band, _info_grid, _note_panel, _outline, _styled_table,
     _legend_swatch, _wrap, _new_drafting_view, _title_block_type_id,
     _hide_viewport_title)
@@ -46,39 +47,12 @@ WSFU_FOOTNOTES = [
 ]
 
 
-def build_wsfu_view(doc, graph, header, sizing_result=None, view_name=None,
-                    recirc=None):
-    """Create a Drafting View holding the WSFU take-off in the firm WFUTO
-    layout: title band, job block, the two row header take-off table with
-    totals and footnotes, the design loads, the firm pipe sizing chart and,
-    when the system has a return, the hot water recirculation sizing.
-
-    Args:
-        doc: the Revit Document. Must already be inside a Transaction.
-        graph: the traversed WaterGraph.
-        header: dict with "date", "job", "job_number", "by".
-        sizing_result: optional, adds a one-line sizing summary.
-        view_name: optional explicit name.
-        recirc: optional, what water_recirc.analyze returned.
-
-    Returns:
-        (ViewDrafting, content_height_ft, content_width_ft), or (None, 0, 0)
-        if the view could not be created.
-    """
-    view = _new_drafting_view(doc, view_name or _default_view_name(header))
-    if view is None:
-        return None, 0.0, 0.0
-    st = _Style(doc)
-    y, width = _draw_wsfu(st, view, 0.0, 0.0, graph, header, sizing_result,
-                          recirc)
-    return view, (0.0 - y), width
-
-
 def _draw_wsfu(st, view, ox, y, graph, header, sizing_result, recirc):
     """Draw the WSFU take-off into `view` from (ox, y) downward.
 
-    Shared by the stand alone take-off view and Water Performance, which draws
-    it under its own tables in one drafting view. Returns (y after, width).
+    The firm WFUTO layout: sizing chart, design loads, title band, job block,
+    the two row header take-off table with totals and footnotes and, when the
+    system has a return, the recirculation sizing. Returns (y after, width).
     """
     columns = water_report.WSFU_COLUMNS
     width = sum([c[2] for c in columns], 0.0)
@@ -165,252 +139,249 @@ def _draw_wsfu(st, view, ox, y, graph, header, sizing_result, recirc):
     return y, max(width, chart_w)
 
 
-def place_on_sheet(doc, view, content_h, content_w, sheet_number, sheet_name):
-    """Put the drafting view on a new sheet, left-anchored near the top left.
-
-    Returns (ViewSheet, Viewport) or (None, None) if no title block exists.
-    Must already be inside a Transaction.
-    """
-    title_block_id = _title_block_type_id(doc)
-    if title_block_id is None:
-        return None, None
-
-    try:
-        sheet = ViewSheet.Create(doc, title_block_id)
-    except Exception:
-        return None, None
-
-    try:
-        sheet.SheetNumber = sheet_number
-    except Exception:
-        pass
-    # Sheets and views share one name pool in Revit, and the drafting view has
-    # already claimed the base name, so this always needs to differ.
-    try:
-        sheet.Name = sheet_name
-    except Exception:
-        pass
-
-    try:
-        # Viewport.Create positions by CENTRE, so the centre is derived from
-        # the wanted left/top edge and the measured content size. The table
-        # width changes with the fixture list, so anchoring the edge rather
-        # than the centre keeps it from drifting sideways run to run.
-        left_edge_x = 0.30
-        top_edge_y = 2.30
-        viewport = Viewport.Create(doc, sheet.Id, view.Id, XYZ(0, 0, 0))
-        doc.Regenerate()
-        viewport.SetBoxCenter(XYZ(left_edge_x + content_w / 2.0,
-                                  top_edge_y - content_h / 2.0, 0.0))
-    except Exception:
-        return sheet, None
-
-    _hide_viewport_title(doc, viewport)
-    return sheet, viewport
+# Clear of the title block border, measured in from its outer edge (sheet feet,
+# read off the RJA 30 x 42 block).
+MARGIN_LEFT = 0.17
+MARGIN_TOP = 0.08
+MARGIN_BOTTOM = 0.04
+MARGIN_RIGHT = 0.41        # the title column
+COLUMN_GAP = 0.035
+RJA_TITLE_BLOCK = (-0.50, 0.0, 3.13, 2.50)   # used when it cannot be read
 
 
-def build_performance_view(doc, view_name, summary_lines, columns, rows,
-                           legend, fill_id, extra_tables=None, wsfu=None,
-                           table_height_out=None, system_errors=None):
-    """Drafting view for Water Performance, top to bottom: summary, flagged
-    pipes, the extra tables (pressure, pump), the firm sizing chart and design
-    load, the WSFU take-off, then the color legend.
+def next_sheet_number(taken):
+    """The first free "WP-01", "WP-02"... whose tables sheet ("WP-01T") is
+    free too. taken: the sheet numbers already in the project."""
+    taken = set(str(n).strip().upper() for n in taken)
+    number = 1
+    while True:
+        text = "WP-{:02d}".format(number)
+        if text not in taken and text + "T" not in taken:
+            return text
+        number += 1
+
+
+def _fitted(columns, rows):
+    """columns widened to hold their longest text, so the band drawn above a
+    table is always as wide as the table."""
+    needs, _band_need = column_needs([c[0] for c in columns], rows)
+    return [(c[0], max(c[1], need)) for c, need in zip(columns, needs)]
+
+
+def _wrapped(columns, rows, index):
+    """rows with the cells of one column wrapped to its width."""
+    chars = int((columns[index][1] - 2.0 * PAD) / CHAR_W)
+    out = []
+    for row in rows:
+        row = list(row)
+        row[index] = "\n".join(_wrap(row[index], chars))
+        out.append(row)
+    return out
+
+
+def build_result_views(doc, name, summary_lines, system_errors, flagged,
+                       extra_tables, wsfu):
+    """The tables of one run, one drafting view per sheet column:
+    results (counts, system errors, flagged pipes), then pressure and pump,
+    then the sizing chart, design load, WSFU take-off and recirculation.
 
     Args:
         doc: the Revit Document. Must already be inside a Transaction.
-        view_name: wanted view name, suffixed if taken.
-        summary_lines: plain text lines printed above the table.
-        columns: [(header, width_ft)].
-        rows: [[cell text, ...]], already in display order. May be empty.
-        legend: [(Revit Color, text)], one swatch row each.
-        fill_id: solid fill pattern id, so the swatches match the plan.
-        extra_tables: optional [(title, columns, rows, note_lines)] drawn
-            under the flagged pipes, e.g. the pressure and pump tables.
-        wsfu: optional (graph, header, sizing, recirc) for the take-off.
-        system_errors: optional list of lines for the SYSTEM ERRORS panel.
-        table_height_out: optional list that receives the height of the
-            tables above the take-off.
+        name: base name of the views.
+        summary_lines: the title, then the count lines.
+        system_errors: lines for the SYSTEM ERRORS panel.
+        flagged: (columns, rows, index of the column that wraps), or None
+            when the size and velocity check was not run.
+        extra_tables: [(title, columns, rows, note_lines)], may be empty.
+        wsfu: (graph, header, sizing, recirc), or None.
 
     Returns:
-        (ViewDrafting, content_height_ft, content_width_ft), or (None, 0, 0).
+        [ViewDrafting], left to right. Empty when no view can be made.
     """
-    view = _new_drafting_view(doc, view_name)
+    views = []
+    view = _new_drafting_view(doc, "{} - Results".format(name))
     if view is None:
-        return None, 0.0, 0.0
+        return []
     st = _Style(doc)
-
-    width = sum([c[1] for c in columns], 0.0)
-    for _title, extra_columns, _rows, _notes in (extra_tables or []):
-        width = max(width, sum([c[1] for c in extra_columns], 0.0))
-    ox = 0.0
-    y = 0.0
-
-    # First summary line is the title, the rest sit in a panel under it.
-    title = summary_lines[0] if summary_lines else "WATER PERFORMANCE"
-    y = _band(st, view, ox, y, width, title, None, BAND_H)
+    if flagged is not None:
+        columns, rows, wraps = flagged
+        rows = _wrapped(columns, rows, wraps)
+        columns = _fitted(columns, rows)
+        width = sum([c[1] for c in columns], 0.0)
+    else:
+        width = 0.9
+    y = _band(st, view, 0.0, 0.0, width, summary_lines[0], None, BAND_H)
     if len(summary_lines) > 1:
-        y = _note_panel(st, view, ox, y, width, summary_lines[1:])
-    y -= GAP
-
+        y = _note_panel(st, view, 0.0, y, width, summary_lines[1:])
     # The system errors, right under the result counts: places where the model
     # is incomplete or wrong and can make the results wrong.
     if system_errors:
-        y = _band(st, view, ox, y, width, "SYSTEM ERRORS", None, SUB_BAND_H)
-        y = _note_panel(st, view, ox, y, width, system_errors)
-        y -= GAP
-
-    y = _band(st, view, ox, y, width, "PIPES NEEDING ATTENTION", None,
-              SUB_BAND_H)
-    if rows:
-        y = _styled_table(st, view, ox, y, columns, rows,
-                          left_cols=(0, len(columns) - 1))
-    else:
-        y = _note_panel(st, view, ox, y, width,
+        y = _band(st, view, 0.0, y - GAP, width, "SYSTEM ERRORS", None,
+                  SUB_BAND_H)
+        y = _note_panel(st, view, 0.0, y, width, system_errors)
+    if flagged is not None:
+        y = _band(st, view, 0.0, y - GAP, width, "PIPES NEEDING ATTENTION",
+                  None, SUB_BAND_H)
+        if rows:
+            _styled_table(st, view, 0.0, y, columns, rows,
+                          left_cols=(0, wraps))
+        else:
+            _note_panel(st, view, 0.0, y, width,
                         ["Every judged pipe is at table size."])
-    for title, extra_columns, extra_rows, notes in (extra_tables or []):
-        y -= GAP
-        table_w = sum([c[1] for c in extra_columns], 0.0)
-        y = _band(st, view, ox, y, table_w, title, None, SUB_BAND_H)
-        if extra_rows:
-            y = _styled_table(st, view, ox, y, extra_columns, extra_rows)
-        if notes:
-            y = _note_panel(st, view, ox, y, table_w, notes)
+    views.append(view)
 
-    if table_height_out is not None:
-        # Height of the tables alone, so the sheet can keep their top edge
-        # where it was and let the take-off grow downward.
-        table_height_out.append(0.0 - y)
+    if extra_tables:
+        view = _new_drafting_view(doc, "{} - Pressure and Pump".format(name))
+        y = GAP
+        for title, columns, rows, notes in extra_tables:
+            columns = _fitted(columns, rows)
+            width = sum([c[1] for c in columns], 0.0)
+            y = _band(st, view, 0.0, y - GAP, width, title, None, SUB_BAND_H)
+            if rows:
+                y = _styled_table(st, view, 0.0, y, columns, rows)
+            if notes:
+                y = _note_panel(st, view, 0.0, y, width, notes)
+        views.append(view)
+
     if wsfu is not None:
-        # The WSFU take-off in the same view, under the tables, so the sheet
-        # carries one drafting view (Colin, 2026-10-26).
-        wsfu_graph, wsfu_header, wsfu_sizing, wsfu_recirc = wsfu
-        y -= GAP
-        y, wsfu_width = _draw_wsfu(st, view, ox, y, wsfu_graph, wsfu_header,
-                                   wsfu_sizing, wsfu_recirc)
-        width = max(width, wsfu_width)
+        graph, header, sizing, recirc = wsfu
+        view = _new_drafting_view(doc, "{} - WSFU Take-Off".format(name))
+        _draw_wsfu(st, view, 0.0, 0.0, graph, header, sizing, recirc)
+        views.append(view)
+    return views
 
-    # Legend last: a swatch in the plan color, then its meaning, in an
-    # outlined box (Colin, 2026-10-26).
-    y -= GAP
-    legend_w = min(width, 0.62)
-    y = _band(st, view, ox, y, legend_w, "COLOR LEGEND", None, SUB_BAND_H)
-    legend_top = y
+
+def build_legend_view(doc, name, legend, fill_id):
+    """The color legend in its own drafting view, so it sits beside the plans
+    it explains. legend: [(Revit Color, text)]. None when it cannot be made."""
+    view = _new_drafting_view(doc, "{} - Color Legend".format(name))
+    if view is None:
+        return None
+    st = _Style(doc)
+    width = 0.62
+    y = _band(st, view, 0.0, 0.0, width, "COLOR LEGEND", None, SUB_BAND_H)
+    top = y
     swatch = 0.014
     for color, meaning in legend:
         if st.region_type_id is not None:
-            _legend_swatch(doc, view, st.region_type_id, ox + PAD * 2.0,
+            _legend_swatch(doc, view, st.region_type_id, PAD * 2.0,
                            y - swatch - (ROW_H - swatch) / 2.0, swatch,
                            color, fill_id)
-        _t(st, view, ox + swatch + PAD * 3.0, y, meaning, "loose")
+        _t(st, view, swatch + PAD * 3.0, y, meaning, "loose")
         y -= ROW_H
-    _outline(st, view, ox, legend_top, ox + legend_w, y)
-    return view, (0.0 - y), width
+    _outline(st, view, 0.0, top, width, y)
+    return view
 
 
-def build_tables_view(doc, view_name, title, tables):
-    """Drafting view holding only result tables (no flagged pipes, no
-    legend): a title band, then each (title, columns, rows, notes).
-
-    Returns (ViewDrafting, height_ft, width_ft), or (None, 0, 0).
-    """
-    view = _new_drafting_view(doc, view_name)
-    if view is None:
-        return None, 0.0, 0.0
-    st = _Style(doc)
-    width = max([sum([c[1] for c in t[1]], 0.0) for t in tables] or [0.6])
-    y = _band(st, view, 0.0, 0.0, width, title, None, BAND_H)
-    for table_title, columns, rows, notes in tables:
-        y -= GAP
-        table_w = sum([c[1] for c in columns], 0.0)
-        y = _band(st, view, 0.0, y, table_w, table_title, None, SUB_BAND_H)
-        if rows:
-            y = _styled_table(st, view, 0.0, y, columns, rows)
-        if notes:
-            y = _note_panel(st, view, 0.0, y, table_w, notes)
-    return view, (0.0 - y), width
-
-
-def place_plan_and_table(doc, plan_view, table_view, table_h, table_w,
-                         sheet_number, sheet_name, wsfu_view=None,
-                         table_top_h=None, more_plans=None,
-                         plan_viewports_out=None):
-    """New sheet with the colored plan and the table beside it.
-
-    Same placement as the Duct Performance sheets (centres hand placed on the
-    RJA title block and read back over Revit MCP), so the two performance
-    tools produce sheets that look alike. Must be inside a Transaction.
-
-    wsfu_view, when given, is the WSFU take-off, stacked under the table in
-    the same column so the two read as one (Colin, 2026-10-21).
-
-    more_plans: the other floors' colored plans (Colin, 2026-12-31). They are
-    placed at the first plan's centre; the caller stacks them.
-    plan_viewports_out: optional list that receives the plan viewports, the
-    first plan's first.
-
-    Returns the ViewSheet, or None when there is no title block.
-    """
-    title_block_id = _title_block_type_id(doc)
+def new_sheet(doc, number, name, like=None):
+    """A sheet on the title block of the sheet `like`, else the project's
+    first one. None when the project has none. A number or name Revit refuses
+    leaves the one Revit gave, which the caller compares and prints."""
+    title_block_id = None
+    if like is not None:
+        block = _title_block_on(doc, like)
+        title_block_id = block.GetTypeId() if block is not None else None
+    if title_block_id is None:
+        title_block_id = _title_block_type_id(doc)
     if title_block_id is None:
         return None
     sheet = ViewSheet.Create(doc, title_block_id)
-    try:
-        sheet.SheetNumber = sheet_number
-    except Exception:
-        pass
-    try:
-        sheet.Name = sheet_name
-    except Exception:
-        pass
-
-    # Regenerate before SetBoxCenter: a box centre set before the new
-    # viewport's crop has settled lands offset (found on Duct Performance).
-    plan_vp = Viewport.Create(doc, sheet.Id, plan_view.Id, XYZ(0, 0, 0))
-    doc.Regenerate()
-    plan_vp.SetBoxCenter(XYZ(1.201, 1.212, 0))
-    _hide_viewport_title(doc, plan_vp)
-    plan_vps = [plan_vp]
-    for other in more_plans or []:
-        other_vp = Viewport.Create(doc, sheet.Id, other.Id, XYZ(1.201, 1.212, 0))
-        _hide_viewport_title(doc, other_vp)
-        plan_vps.append(other_vp)
-    if plan_viewports_out is not None:
-        plan_viewports_out.extend(plan_vps)
-
-    if table_view is not None:
-        # Left edge and bottom pinned, centre derived, because the table
-        # width and height change run to run.
-        left_edge_x = -1.014 - 1.360 / 2.0
-        bottom_y = 1.546
-        if table_top_h is not None:
-            # One view holding the tables and more below them: keep the top
-            # edge where the tables alone would put it.
-            bottom_y = 1.546 + table_top_h - table_h
-        table_vp = Viewport.Create(
-            doc, sheet.Id, table_view.Id,
-            XYZ(left_edge_x + table_w / 2.0, bottom_y + table_h / 2.0, 0))
-        _hide_viewport_title(doc, table_vp)
-
-    if wsfu_view is not None:
-        # Same left edge, top just under the table's bottom. Created at the
-        # origin and moved by its measured outline, so its size need not be
-        # known before Revit draws it.
-        left_edge_x = -1.014 - 1.360 / 2.0
-        top_y = 1.546 - GAP
-        wsfu_vp = Viewport.Create(doc, sheet.Id, wsfu_view.Id, XYZ(0, 0, 0))
-        doc.Regenerate()
-        outline = wsfu_vp.GetBoxOutline()
-        height = outline.MaximumPoint.Y - outline.MinimumPoint.Y
-        width = outline.MaximumPoint.X - outline.MinimumPoint.X
-        wsfu_vp.SetBoxCenter(XYZ(left_edge_x + width / 2.0,
-                                 top_y - height / 2.0, 0))
-        _hide_viewport_title(doc, wsfu_vp)
+    for attribute, value in (("SheetNumber", number), ("Name", name)):
+        try:
+            setattr(sheet, attribute, value)
+        except Exception:
+            pass
     return sheet
 
 
-def _default_view_name(header):
-    job_number = header.get("job_number", "") or ""
-    date = header.get("date", "") or ""
-    if job_number:
-        return "WSFU Take-Off - {} - {}".format(job_number, date)
-    return "WSFU Take-Off - {}".format(date)
+def _title_block_on(doc, sheet):
+    """The title block placed on a sheet, or None."""
+    try:
+        for block in (FilteredElementCollector(doc, sheet.Id)
+                      .OfCategory(BuiltInCategory.OST_TitleBlocks)
+                      .WhereElementIsNotElementType()):
+            return block
+    except Exception:
+        pass
+    return None
+
+
+def sheet_border(doc, sheet):
+    """((left, bottom, right, top) of the space for views, read): inside the
+    title block's margins and clear of its title column. read is False when
+    the block could not be measured and the RJA 30 x 42 size was used."""
+    # A new sheet's title block has no size until the model regenerates.
+    doc.Regenerate()
+    box, read = RJA_TITLE_BLOCK, False
+    block = _title_block_on(doc, sheet)
+    try:
+        b = block.get_BoundingBox(sheet) if block is not None else None
+        if b is not None:
+            box, read = (b.Min.X, b.Min.Y, b.Max.X, b.Max.Y), True
+    except Exception:
+        pass
+    return (box[0] + MARGIN_LEFT, box[1] + MARGIN_BOTTOM,
+            box[2] - MARGIN_RIGHT, box[3] - MARGIN_TOP), read
+
+
+def place_plans(doc, sheet, plan_views):
+    """The colored plans, all centred where the Duct Performance sheets put
+    theirs; the caller stacks more than one. Returns the viewports."""
+    viewports = []
+    for view in plan_views:
+        viewports.append(Viewport.Create(doc, sheet.Id, view.Id,
+                                         XYZ(0, 0, 0)))
+    # Regenerate before SetBoxCenter: a box centre set before the new
+    # viewport's crop has settled lands offset (found on Duct Performance).
+    doc.Regenerate()
+    for viewport in viewports:
+        viewport.SetBoxCenter(XYZ(1.201, 1.212, 0))
+        _hide_viewport_title(doc, viewport)
+    return viewports
+
+
+def place_columns(doc, sheet, views, border):
+    """Views side by side from the top left corner of the border
+    (sheet_border), each placed by its measured outline. Returns the
+    viewports, in the order of the views."""
+    viewports = []
+    for view in views:
+        viewport = Viewport.Create(doc, sheet.Id, view.Id, XYZ(0, 0, 0))
+        _hide_viewport_title(doc, viewport)
+        viewports.append(viewport)
+    doc.Regenerate()
+    x, y = border[0], border[3]
+    for viewport in viewports:
+        left, bottom, right, top = _outline_of(viewport)
+        viewport.SetBoxCenter(XYZ(x + (right - left) / 2.0,
+                                  y - (top - bottom) / 2.0, 0))
+        x += right - left + COLUMN_GAP
+    return viewports
+
+
+def _outline_of(viewport):
+    o = viewport.GetBoxOutline()
+    return (o.MinimumPoint.X, o.MinimumPoint.Y,
+            o.MaximumPoint.X, o.MaximumPoint.Y)
+
+
+def past_border(viewports, border):
+    """The positions in `viewports` that run past the border."""
+    slack = 1e-4
+    past = []
+    for i, viewport in enumerate(viewports):
+        left, bottom, right, top = _outline_of(viewport)
+        if (left < border[0] - slack or bottom < border[1] - slack or
+                right > border[2] + slack or top > border[3] + slack):
+            past.append(i)
+    return past
+
+
+def covers(viewport, others):
+    """True when a viewport's box overlaps any of the others."""
+    a = _outline_of(viewport)
+    for other in others:
+        b = _outline_of(other)
+        if a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]:
+            return True
+    return False

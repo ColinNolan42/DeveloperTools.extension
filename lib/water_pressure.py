@@ -567,7 +567,7 @@ def _connector_z(node, system):
 TABLE_COLUMNS = [("FIXTURE", 0.140), ("SYSTEM", 0.070),
                  ("PRESSURE AT OUTLET (PSI)", 0.190),
                  ("MINIMUM (PSI)", 0.110), ("MEETS MINIMUM", 0.120),
-                 ("TABLE 604.3 ROW", 0.330)]
+                 ("TABLE 604.3 ROW", 0.300)]
 
 
 def table_rows(analysis, failing_only=False):

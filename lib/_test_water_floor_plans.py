@@ -152,6 +152,8 @@ class Plan(Named):
     IsTemplate = False
     ViewType = "FloorPlan"
     CropBoxActive = True
+    Scale = 48
+    Origin = None
 
     def __init__(self, doc, eid, name, level, crop, template=PLUMBING,
                  bad_names=()):
@@ -268,7 +270,8 @@ class Pipe(object):
         self.Id = Id(eid)
         self.ReferenceLevel = level
         self.Location = PT(Curve=PT(
-            Evaluate=lambda _t, _n: XYZFake(x, y, 0.0)))
+            Evaluate=lambda _t, _n: XYZFake(x, y, 0.0),
+            GetEndPoint=lambda i: XYZFake(x - 1 + 2 * i, y, 0.0)))
         self.xy = (x, y)
 
     def get_BoundingBox(self, _view):
@@ -288,11 +291,13 @@ class FloorPlans(unittest.TestCase):
         dpr.FilteredElementCollector = Collector
         dpr.ViewPlan = Plan
         wpr.Transaction = wpr.SubTransaction = Tx
+        wpr.XYZ = XYZFake
         wpr._keynote_symbol = lambda _d, _o=None: PT(IsActive=True)
         wpr.rja_drafting = PT(
             place_mark=self.place_mark, _text_note_type_id=lambda _d: Id(1),
             _name_view=REAL_NAME_VIEW)
         self.refuse = set()
+        self.spots = []
         self.as_text = set()
         self.doc = Doc()
         self.out = Output()
@@ -307,7 +312,8 @@ class FloorPlans(unittest.TestCase):
                template=PLUMBING, **kw):
         return Plan(self.doc, eid, name, self.l2, crop, template, **kw)
 
-    def place_mark(self, _doc, view, _point, text, _symbol, _tt):
+    def place_mark(self, _doc, view, point, text, _symbol, _tt):
+        self.spots.append((round(point.X, 2), round(point.Y, 2)))
         if text in self.refuse:
             return False, "refused"
         self.marks.append((view.source.Id.Value if view.source else "made", text))
@@ -484,46 +490,28 @@ class FloorPlans(unittest.TestCase):
         self.assertEqual(self.marks, [(101, "1")])
         self.assertIn("The floors could not be read", self.out.text())
 
-    def sheet_for(self, plans):
-        """_make_sheet with the drafting table replaced: (views passed to the
-        sheet, viewports and names passed to the stacking)."""
-        wpr, seen = water_perf_run, {"stacked": None}
-        real = wpr.water_drafting
+    def test_circles_on_side_by_side_mains_do_not_overlap(self):
+        # Mains 6 in. apart (TB-02): circles 2, 3 and 5 covered each other.
+        self.run_plans([Pipe(11, self.l1, 30, 31.5), Pipe(12, self.l1, 30, 31.0),
+                        Pipe(13, self.l1, 30, 30.5)], [11, 12, 13])
+        self.assertEqual(len(self.marks), 3)
+        for i, a in enumerate(self.spots):
+            for b in self.spots[i + 1:]:
+                apart = ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+                self.assertGreaterEqual(apart, 1.19)
+        # The fake refuses detail lines, so a moved circle is named.
+        self.assertIn("without a leader line", self.out.text())
 
-        def place(_doc, plan, _table, _h, _w, _num, _name, _wsfu, _top,
-                  more, out):
-            seen["views"] = [plan] + list(more)
-            out.extend("vp%d" % i for i in range(len(seen["views"])))
-            return PT(SheetNumber="WP-1", Id=Id(1))
-        saved = (duct_perf_run._layout_level_viewports,
-                 wpr.revit_helpers.sheet_hosting_view,
-                 wpr.revit_helpers.file_like_source_sheet)
-        wpr.water_drafting = PT(place_plan_and_table=place,
-                                build_performance_view=lambda *_a: ("t", 1, 1))
-        duct_perf_run._layout_level_viewports = (
-            lambda _s, vps, _tt: seen.update(stacked=vps))
-        wpr.revit_helpers.sheet_hosting_view = lambda *_a: None
-        wpr.revit_helpers.file_like_source_sheet = lambda *_a: None
+    def test_circles_keep_their_paper_spacing_at_any_plan_scale(self):
+        saved, Plan.Scale = Plan.Scale, 96
         try:
-            wpr._make_sheet(self.doc, self.out, self.p1, plans, {}, "S", 0.1)
+            self.run_plans([Pipe(11, self.l1, 30, 31.5),
+                            Pipe(12, self.l1, 30, 31.0)], [11, 12])
         finally:
-            wpr.water_drafting = real
-            (duct_perf_run._layout_level_viewports,
-             wpr.revit_helpers.sheet_hosting_view,
-             wpr.revit_helpers.file_like_source_sheet) = saved
-        self.assertIn("Created sheet **WP-1**", self.out.text())
-        return seen
-
-    def test_the_floors_are_stacked_on_one_sheet(self):
-        seen = self.sheet_for([("a", "FIRST FLOOR"), ("b", "SECOND FLOOR")])
-        self.assertEqual(seen["views"], ["a", "b"])
-        self.assertEqual(seen["stacked"], [("vp0", "FIRST FLOOR"),
-                                           ("vp1", "SECOND FLOOR")])
-
-    def test_one_floor_keeps_the_old_sheet_layout(self):
-        seen = self.sheet_for([("a", "FIRST FLOOR")])
-        self.assertEqual(seen["views"], ["a"])
-        self.assertIsNone(seen["stacked"])
+            Plan.Scale = saved
+        a, b = self.spots
+        apart = ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+        self.assertGreaterEqual(apart, 2.39)     # 0.3 in. at 1/8 in. scale
 
     def test_a_text_mark_says_why(self):
         self.as_text = set(["1"])

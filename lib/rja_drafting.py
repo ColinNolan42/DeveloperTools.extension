@@ -220,8 +220,16 @@ def text_width(text, bold=False, scale=1.0):
     """Estimated width (feet) of a cell holding text: its characters at the
     average width, on the generous side, plus the inset on both sides.
     scale: the view scale (model feet per paper foot)."""
-    return (len(str(text)) * (BOLD_CHAR_W if bold else CHAR_W)
+    longest = max(len(line) for line in str(text).split("\n"))
+    return (longest * (BOLD_CHAR_W if bold else CHAR_W)
             + 2.0 * PAD) * float(scale or 1.0)
+
+
+def _row_lines(row):
+    """Text lines in the tallest cell of a body row, 1 for a heading row."""
+    if isinstance(row, dict):
+        row = row.get("cells") or []
+    return max([1] + [str(v).count("\n") + 1 for v in row if v])
 
 
 def column_needs(headers, rows, totals_row=False, scale=1.0):
@@ -301,6 +309,8 @@ def _styled_table(st, view, ox, top, columns, rows, groups=None,
     fit True widens any column narrower than its longest text, and the last
     column when a heading row is longer than the table, so no text runs
     over its cell (Colin, 2026-11-09: no cell is ever clipped).
+    A cell holding newlines makes its own row taller, one line under the
+    other. Rows of single lines draw as they always did.
     """
     k = _k(st)
     row_h = ROW_H * k
@@ -334,8 +344,9 @@ def _styled_table(st, view, ox, top, columns, rows, groups=None,
     head_bottom = head_top - HEAD_H * k
     _fill(st, view, ox, head_top, right, head_bottom, HEAD_FILL)
     row_tops = [head_bottom]
-    for _ in rows:
-        row_tops.append(row_tops[-1] - row_h)
+    for row in rows:
+        row_tops.append(row_tops[-1] - row_h -
+                        (_row_lines(row) - 1) * TEXT_H * k)
     bottom = row_tops[-1]
 
     last = len(rows) - 1
@@ -394,11 +405,14 @@ def _styled_table(st, view, ox, top, columns, rows, groups=None,
                 break
             if not value:   # TextNote.Create rejects an empty string
                 continue
-            if c in left_cols:
-                _t(st, view, xs[c], row_tops[r], value, kind)
-            else:
-                _t(st, view, (xs[c] + xs[c + 1]) / 2.0, row_tops[r], value,
-                   kind, "center")
+            lines = value.split("\n") if "\n" in str(value) else [value]
+            for i, line in enumerate(lines):
+                y = row_tops[r] - i * TEXT_H * k
+                if c in left_cols:
+                    _t(st, view, xs[c], y, line, kind)
+                else:
+                    _t(st, view, (xs[c] + xs[c + 1]) / 2.0, y, line, kind,
+                       "center")
     return bottom
 
 
