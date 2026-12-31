@@ -1820,6 +1820,82 @@ def heater_groups(graph):
     return groups
 
 
+def _hot_ancestors(graph, element_id):
+    """element_id, then its parents on the hot tree up to the water heater the
+    tree hangs from. None when it does not reach one."""
+    hot = shared_params.SYSTEM_DOMESTIC_HOT_WATER
+    ids = []
+    seen = set()
+    current = element_id
+    while current is not None and current not in seen:
+        node = graph.nodes.get(current)
+        if node is None:
+            return None
+        seen.add(current)
+        ids.append(current)
+        if node.kind == KIND_HEATER and current != element_id:
+            return ids
+        current = node.parent_by_system.get(hot)
+    last = graph.nodes.get(ids[-1]) if ids else None
+    return ids if last is not None and last.kind == KIND_HEATER else None
+
+
+def hot_path(graph, element_id, heater_id=None):
+    """Ids from a water heater to an element on its hot water, flow order.
+
+    The hot tree hangs from one heater, whichever the walk found first.
+    heater_id names another heater of the same parallel group: the path then
+    leaves that heater, joins the common piping and runs on to the element.
+    None when there is no such path, or when it would run through a heater.
+    A heater is its own start: a return port on it has no supply piping.
+    """
+    node = graph.nodes.get(element_id)
+    if node is not None and node.kind == KIND_HEATER:
+        return [element_id] if heater_id in (None, element_id) else None
+    up = _hot_ancestors(graph, element_id)
+    if up is None:
+        return None
+    if heater_id is None or heater_id == up[-1]:
+        return up[::-1]
+    other = _hot_ancestors(graph, heater_id)
+    if other is None:
+        return None
+    places = dict((nid, i) for i, nid in enumerate(other))
+    for i, nid in enumerate(up):
+        if nid in places:
+            if graph.nodes[nid].kind == KIND_HEATER:
+                return None
+            return other[:places[nid]] + up[:i + 1][::-1]
+    return None
+
+
+def supplying_heaters(graph, element_id):
+    """Sorted ids of the water heaters that feed an element's hot water: the
+    one its tree hangs from and any in parallel with it. Which of them the
+    tree hangs from can change from run to run, so a loss is taken through
+    each and the worst kept (Colin, 2026-12-31)."""
+    return [h for h in _heaters_in_parallel(graph, element_id)
+            if hot_path(graph, element_id, h) is not None]
+
+
+def untraced_heaters(graph, element_id):
+    """Heaters in parallel with the one feeding an element whose own path to
+    it cannot be followed, so nothing is checked through them."""
+    return [h for h in _heaters_in_parallel(graph, element_id)
+            if hot_path(graph, element_id, h) is None]
+
+
+def _heaters_in_parallel(graph, element_id):
+    node = graph.nodes.get(element_id)
+    if node is not None and node.kind == KIND_HEATER:
+        return [element_id]
+    up = _hot_ancestors(graph, element_id)
+    if up is None:
+        return []
+    groups = getattr(graph, "heater_groups", None) or heater_groups(graph)
+    return sorted(set(groups.get(up[-1], ())) | set([up[-1]]))
+
+
 # =============================================================================
 # CLASSIFICATION HELPERS
 # =============================================================================

@@ -747,10 +747,12 @@ def _read_levels(doc, graph):
 
 
 def _critical_line(critical):
-    return ("Lowest pressure: {} ({} water), {:.1f} psi at the outlet "
+    return ("Lowest pressure: {} ({} water{}), {:.1f} psi at the outlet "
             "against a {:.0f} psi minimum.".format(
                 critical.fixture_name,
                 "hot" if critical.system == water_pressure.HOT else "cold",
+                " through water heater {}".format(critical.heater_id)
+                if len(critical.heaters) > 1 else "",
                 critical.residual_psi, critical.required_psi))
 
 
@@ -762,6 +764,8 @@ def _print_pressure(output, pressure, start_psi):
     for warning in pressure["warnings"]:
         output.print_md(":warning: " + warning)
     output.print_md(water_pressure.outlet_summary(pressure))
+    for line in pressure["heater_notes"]:
+        output.print_md(line)
     failing = water_pressure.table_rows(pressure, failing_only=True)
     if failing:
         output.print_table(
@@ -819,6 +823,7 @@ def _pressure_table(pressure, start_psi):
     notes.extend(_group_notes(sorted(set(
         n for o in pressure["outlets"] if o.required_psi is None
         for n in o.notes))))
+    notes.extend(pressure["heater_notes"])
     notes.extend(water_pressure.basis_lines(start_psi))
     # Only the outlets that do not pass (Colin, 2026-10-21). With none, the
     # summary line above the basis says so and no table is drawn.
@@ -836,6 +841,8 @@ def _print_pumps(output, pumps, settings):
         columns=[c[0].title() for c in water_pump.TABLE_COLUMNS])
     for p in pumps:
         output.print_md(water_pump.flow_line(p))
+        if water_pump.governing_line(p):
+            output.print_md(water_pump.governing_line(p))
         rows, equations = water_pump.head_rows(p)
         if rows:
             output.print_table(
@@ -857,8 +864,11 @@ def _pump_tables(pumps, settings):
     line, then the system head chart for each heater."""
     if not pumps:
         return []
-    notes = [water_pump.DUTY_POINT_NOTE] + [water_pump.flow_line(p)
-                                            for p in pumps]
+    notes = [water_pump.DUTY_POINT_NOTE]
+    for p in pumps:
+        notes.append(water_pump.flow_line(p))
+        if water_pump.governing_line(p):
+            notes.append(water_pump.governing_line(p))
     tables = [("RECIRCULATION PUMP DUTY POINT", water_pump.TABLE_COLUMNS,
                water_pump.table_rows(pumps), notes)]
     for p in pumps:

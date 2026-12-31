@@ -217,7 +217,7 @@ class SheetTests(unittest.TestCase):
 
     def make(self, rows=9, plans=(("plan", "FIRST FLOOR"),), wsfu=True,
              failing=2, results=True, recirc=None, view=PT(Id="view"),
-             fixture="Water Closet, Flushometer Valve", errors=True):
+             fixture="Water Closet, Flushometer Valve", errors=True, type_name="Lavatory"):
         plans = [(PT(Id=name), floor) for name, floor in plans]
         items = [self.item(n) for n in range(1, rows + 1)] if results else []
         pressure = [("FIXTURE OUTLETS BELOW MINIMUM PRESSURE - 2024 IPC E103.3, "
@@ -227,7 +227,7 @@ class SheetTests(unittest.TestCase):
                      failing, ["a note"])] if failing else []
         graph = report.TestFlushValveColumnPipeByPipe("build").build()
         for node in graph.nodes.values():
-            node.type_name, node.is_public = "Lavatory", True
+            node.type_name, node.is_public = type_name, True
         take_off = (graph, None, {"job": "J", "job_number": "1", "by": "c",
                                   "date": "d"}, recirc) if wsfu else None
         self.out = start._Output()
@@ -357,6 +357,18 @@ class SheetTests(unittest.TestCase):
                              f[3] - 1e-6 <= y <= f[1] + 1e-6] or [9.9])
                 self.assertLessEqual(x + len(value) * rd.CHAR_W, right + 0.01,
                                      value)
+
+    def test_a_long_fixture_name_widens_the_take_off(self):
+        # Bench 4: "... ZERO WSFU TEST, PUBLIC" ran into QUANTITY.
+        name = "Drinking Fountain - ZERO WSFU TEST AND LONGER STILL"
+        self.make(type_name=name)
+        view = self.views[0]
+        x, _y, text = [t[:3] for t in view.texts if t[2].startswith(name)][0]
+        quantity = [t[0] for t in view.texts if t[2] == "QUANTITY"][0]
+        half = len("QUANTITY") * rd.BOLD_CHAR_W / 2.0
+        self.assertLessEqual(x + len(text) * rd.CHAR_W, quantity - half)
+        band = [f for f in view.fills if f[4] == rd.RJA_BLUE]
+        self.assertGreater(max(f[2] for f in band), 0.95)
 
     def test_the_reason_wraps_and_its_row_grows(self):
         self.make(rows=1)

@@ -54,9 +54,15 @@ def _draw_wsfu(st, view, ox, y, graph, header, sizing_result, recirc):
     the two row header take-off table with totals and footnotes and, when the
     system has a return, the recirculation sizing. Returns (y after, width).
     """
-    columns = water_report.WSFU_COLUMNS
-    width = sum([c[2] for c in columns], 0.0)
+    keys = [c[0] for c in water_report.WSFU_COLUMNS]
+    columns = [(_WSFU_HEADERS[c[0]], c[2]) for c in water_report.WSFU_COLUMNS]
     data = water_report.wsfu_data(graph)
+    rows = [[row.get(k, "") for k in keys] for row in data["rows"]]
+    totals_cells = [data["totals"].get(k, "") for k in keys]
+    if rows:
+        # A long fixture name widens its column, never runs into the next.
+        columns = _fitted(columns, rows + [totals_cells], True)
+    width = sum([c[1] for c in columns], 0.0)
 
     # --- Firm pipe sizing chart --------------------------------------------
     # The same rows the sizing looked each pipe up in. Above the take-off
@@ -100,16 +106,11 @@ def _draw_wsfu(st, view, ox, y, graph, header, sizing_result, recirc):
     # --- The take-off ------------------------------------------------------
     y = _band(st, view, ox, y, width, "WATER SUPPLY FIXTURE UNITS*",
               "BASIS 2024 IPC TABLE E103.3(2)", SUB_BAND_H)
-    rows = [[row.get(c[0], "") for c in columns] for row in data["rows"]]
     if rows:
-        totals = [data["totals"].get(c[0], "") for c in columns]
-        y = _styled_table(st, view, ox, y,
-                          [(_WSFU_HEADERS[c[0]], c[2]) for c in columns],
-                          rows + [totals], groups=_WSFU_GROUPS,
-                          totals_row=True)
+        y = _styled_table(st, view, ox, y, columns, rows + [totals_cells],
+                          groups=_WSFU_GROUPS, totals_row=True)
     else:
-        y = _styled_table(st, view, ox, y,
-                          [(_WSFU_HEADERS[c[0]], c[2]) for c in columns],
+        y = _styled_table(st, view, ox, y, columns,
                           [["No water fixtures found on the traversed "
                             "network."] + [""] * (len(columns) - 1)],
                           groups=_WSFU_GROUPS)
@@ -157,10 +158,11 @@ def next_sheet_number(taken):
     return "WP-{:02d}".format(number)
 
 
-def _fitted(columns, rows):
+def _fitted(columns, rows, totals_row=False):
     """columns widened to hold their longest text, so the band drawn above a
     table is always as wide as the table."""
-    needs, _band_need = column_needs([c[0] for c in columns], rows)
+    needs, _band_need = column_needs([c[0] for c in columns], rows,
+                                     totals_row)
     return [(c[0], max(c[1], need)) for c, need in zip(columns, needs)]
 
 

@@ -281,33 +281,33 @@ def _angle_deg(u, v):
 # Paths
 # ---------------------------------------------------------------------------
 
-def path_to_fixture(graph, fixture_id, system):
+def path_to_fixture(graph, fixture_id, system, heater_id=None):
     """Element ids from the origin to the fixture, in flow order.
 
-    Cold: up the cold tree. Hot: up the hot tree to the heater, then up the
-    cold tree from the heater to the origin. Returns None when the walk does
+    Cold: up the cold tree. Hot: from the water heater along the hot piping,
+    with the cold tree from the origin to that heater in front. heater_id
+    picks one of several heaters in parallel. Returns None when the walk does
     not reach the origin.
     """
-    ids = [fixture_id]
+    tail = []
     current = fixture_id
-    tree = system
-    guard = 0
-    while current != graph.origin_id:
-        guard += 1
-        if guard > 100000:
+    if system == HOT:
+        hot = water_graph.hot_path(graph, fixture_id, heater_id)
+        if hot is None:
             return None
+        current, tail = hot[0], hot[1:]
+    ids = []
+    seen = set()
+    while current is not None and current not in seen:
+        seen.add(current)
         node = graph.nodes.get(current)
         if node is None:
             return None
-        if tree == HOT and node.kind == water_graph.KIND_HEATER:
-            tree = COLD
-        parent = node.parent_by_system.get(tree)
-        if parent is None:
-            return None
-        ids.append(parent)
-        current = parent
-    ids.reverse()
-    return ids
+        ids.append(current)
+        if current == graph.origin_id:
+            return ids[::-1] + tail
+        current = node.parent_by_system.get(COLD)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -333,10 +333,13 @@ class OutletResult(object):
         self.margin_psi = None
         self.passes = None
         self.notes = []
+        self.heater_id = None        # hot water: the heater it was priced through
+        self.heaters = ()            # every heater in parallel feeding it
         self.reached = True          # a path to the start point was found
         self.elevation_read = True
         self.unpriced = []           # items whose loss could not be priced
         self.behind_prv = False
+        self.unreduced = False       # a heater feeds it with no PRV on the way
 
 
 def analyze(graph, sizing_result, start_psi=DEFAULT_START_PSI):
@@ -353,6 +356,7 @@ def analyze(graph, sizing_result, start_psi=DEFAULT_START_PSI):
         "critical"  the OutletResult with the least margin, or None
         "max_static_psi"  highest static pressure at any outlet
         "warnings"  list of strings
+        "heater_notes"  which of several parallel heaters governs
     """
     gpm_by_pipe = {}
     for seg in sizing_result.get("segments", []):
@@ -364,6 +368,7 @@ def analyze(graph, sizing_result, start_psi=DEFAULT_START_PSI):
     outlets = []
     warnings = []
     max_static = None
+    untraced = set()
 
     for fid in graph.fixture_ids:
         fixture = graph.nodes.get(fid)
@@ -375,11 +380,14 @@ def analyze(graph, sizing_result, start_psi=DEFAULT_START_PSI):
         if fixture.has_hw and float(fixture.hw_wsfu or 0.0) > 0.0:
             systems.append(HOT)
         for system in systems:
-            result = _outlet(graph, fixture, system, start_psi, origin_z,
-                             gpm_by_pipe)
+            result = _worst_outlet(graph, fixture, system, start_psi,
+                                   origin_z, gpm_by_pipe)
             outlets.append(result)
+            for heater in (water_graph.untraced_heaters(graph, fid)
+                           if system == HOT else []):
+                untraced.add(heater)
             if (not (result.reached and result.elevation_read) or
-                    result.behind_prv):
+                    not result.unreduced):
                 continue
             static_here = float(start_psi) - result.static_psi
             if max_static is None or static_here > max_static:
@@ -402,6 +410,11 @@ def analyze(graph, sizing_result, start_psi=DEFAULT_START_PSI):
     if unreached:
         warnings.append("No path to the start point for: {}. Not judged."
                         .format(", ".join(unreached)))
+    if untraced:
+        warnings.append("Water heater(s) {} in parallel: the hot piping from "
+                        "them could not be followed to every outlet, so the "
+                        "pressure through them is not checked.".format(
+                            ", ".join(str(h) for h in sorted(untraced))))
     unpriced = [o for o in outlets if o.reached and o.unpriced]
     if unpriced:
         warnings.append("{} outlet(s) not judged because a pipe or fitting on "
@@ -412,11 +425,56 @@ def analyze(graph, sizing_result, start_psi=DEFAULT_START_PSI):
                         "outlets. Its set pressure is not modeled, so those "
                         "outlets are not judged.")
     return {"outlets": judged + unjudged, "critical": critical,
-            "max_static_psi": max_static, "warnings": warnings}
+            "max_static_psi": max_static, "warnings": warnings,
+            "heater_notes": _heater_notes(outlets)}
 
 
-def _outlet(graph, fixture, system, start_psi, origin_z, gpm_by_pipe):
+def _worst_outlet(graph, fixture, system, start_psi, origin_z, gpm_by_pipe):
+    """The outlet, for hot water priced through each parallel water heater
+    and kept through the one that leaves the least pressure."""
+    heaters = (water_graph.supplying_heaters(graph, fixture.element_id)
+               if system == HOT else [])
+    tried = [_outlet(graph, fixture, system, start_psi, origin_z,
+                     gpm_by_pipe, h) for h in heaters or [None]]
+
+    def rank(result):
+        # A failure first, then one that cannot be judged, then the lowest
+        # pressure. A path that could not be priced never hides behind a pass.
+        order = 0 if result.passes is False else (
+            1 if result.unpriced or result.behind_prv else 2)
+        psi = result.residual_psi
+        return (order, 0.0 if psi is None else round(psi, 6),
+                result.heater_id or 0)
+
+    worst = min(tried, key=rank)
+    worst.heaters = tuple(heaters)
+    worst.unreduced = any(not r.behind_prv for r in tried)
+    for other in tried:
+        # A drop assumed at 0 is named whichever heater it sits at, so a good
+        # heater never hides an unknown one.
+        worst.notes.extend(n for n in other.notes
+                           if "Device_Pressure_Drop_PSI" in n and
+                           n not in worst.notes)
+    return worst
+
+
+def _heater_notes(outlets):
+    """One line per set of parallel heaters: the one that governs."""
+    chosen = {}
+    for outlet in outlets:
+        if len(outlet.heaters) > 1:
+            chosen.setdefault(outlet.heaters, set()).add(outlet.heater_id)
+    return ["Water heaters {} are in parallel. Each hot outlet is checked "
+            "through the one that leaves the least pressure: {}.".format(
+                ", ".join(str(h) for h in group),
+                ", ".join(str(h) for h in sorted(ids)))
+            for group, ids in sorted(chosen.items())]
+
+
+def _outlet(graph, fixture, system, start_psi, origin_z, gpm_by_pipe,
+            heater_id=None):
     result = OutletResult(fixture.element_id, system)
+    result.heater_id = heater_id
     result.fixture_name = fixture.fixture_name or str(fixture.element_id)
     result.start_psi = float(start_psi)
     result.required_psi, result.row = required_pressure(fixture)
@@ -427,10 +485,15 @@ def _outlet(graph, fixture, system, start_psi, origin_z, gpm_by_pipe):
                 getattr(fixture, "type_name", "") or "Fixture",
                 fixture.element_id))
 
-    path = path_to_fixture(graph, fixture.element_id, system)
+    path = path_to_fixture(graph, fixture.element_id, system, heater_id)
     if path is None:
         result.reached = False
-        result.notes.append("path to the start point not found")
+        result.notes.append("{} {}: no {} water path to the start point, not "
+                            "judged".format(
+                                fixture.fixture_name or getattr(
+                                    fixture, "type_name", "") or "Fixture",
+                                fixture.element_id,
+                                "hot" if system == HOT else "cold"))
         return result
 
     # Static head by floor level (Colin, 2026-10-21): the RJA fixture family
