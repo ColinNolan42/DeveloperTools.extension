@@ -182,8 +182,9 @@ def pick_origin(uidoc, doc, output, forms, title="Size Water"):
             "the traversal will probably find nothing.\n\n"
             "Pick the RPZ / backflow preventer on the cold water main.\n\n"
             "Continue anyway?",
-            title="Water", yes=True, no=True)
+            title=title, yes=True, no=True)
         if not proceed:
+            output.print_md("Stopped. Nothing was changed.")
             return None, None
     return origin, None
 
@@ -260,7 +261,7 @@ def _print_return_detection(output, detection):
             "name and pipe count. A return identified by name is sized on "
             "circulation flow instead of fixture units. One picked on pipe "
             "count alone is left unsized. Check it against the model before "
-            "using these sizes.")
+            "using these results.")
 
 
 def _warn_over_table(output, forms, sizing):

@@ -460,8 +460,8 @@ _PERF_BODY = (
     _section('Checks', 10) +
     _hint('Read only: nothing is written to the pipes. Tick at least one. The '
           'results go on a new sheet; with Pipe size and velocity ticked, that '
-          'sheet carries a colored copy of the active plan and the color '
-          'legend.', '0,0,0,6') +
+          'sheet carries a colored copy of the plan of each floor the piping '
+          'is on, and the color legend.', '0,0,0,6') +
     '<CheckBox x:Name="cb_velocity" IsChecked="True"'
     ' Content="Pipe size and velocity"/>'
     '<StackPanel Orientation="Horizontal" Margin="20,4,0,0">'
@@ -477,11 +477,12 @@ _PERF_BODY = (
     '<StackPanel Orientation="Horizontal">'
     '<TextBlock Text="Pressure at start point" Width="150" VerticalAlignment="Center"/>'
     '<TextBox x:Name="tb_start_psi" Width="72" Margin="0,0,6,0"'
-    ' ToolTip="Static pressure at the element you pick next. Shall be greater than 0."/>'
+    ' ToolTip="What the RPZ delivers after its loss, or the pressure in the existing main at the connection. Shall be greater than 0."/>'
     '<TextBlock Text="psi" VerticalAlignment="Center"/>'
     '</StackPanel>' +
-    _hint('The pressure AT THE POINT YOU PICK: what the RPZ delivers (after its '
-          'loss), or the pressure in the existing main at the tee. Street, tap, '
+    _hint('What the RPZ delivers (after its loss), or the pressure in the '
+          'existing main at the connection. A picked pipe is followed to the '
+          'connection, and the pressure applies there. Street, tap, '
           'meter and RPZ losses are upstream of it and are not added again. '
           'Each fixture outlet is checked against its Table 604.3 minimum.',
           '0,4,0,0') +
@@ -509,7 +510,7 @@ _PERF_BODY = (
           '0,4,0,0') +
     '</StackPanel>' +
     '<CheckBox x:Name="cb_wsfu" IsChecked="True" Content="WSFU Calculations"'
-    ' Margin="0,6,0,0" ToolTip="The take-off prints in the pyRevit window either way."/>' +
+    ' Margin="0,6,0,0" ToolTip="The take-off goes on the sheet. It does not print in the pyRevit window."/>' +
     _hint('Puts the water supply fixture unit take-off on a drafting view, placed on '
           'the Water Performance sheet under the flagged pipes table.',
           '20,0,0,0') +

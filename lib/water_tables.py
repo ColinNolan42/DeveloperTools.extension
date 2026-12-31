@@ -633,9 +633,9 @@ def basis_of_design_rows():
         ("Demand:", _demand_sentence(demand_table_id)),
         ("Pipe sizing:",
          "Firm WSFU per size table (" + pipe_material + "), " +
-         str(size_min) + "\" through " + str(size_max) + "\". On a flush "
-         "valve system, cold water piping is sized on gpm against the same "
-         "table restated in gpm."),
+         str(size_min) + "\" through " + str(size_max) + "\". A cold "
+         "water pipe on the flush valve column is sized on gpm against the "
+         "same table restated in gpm."),
         ("Max velocity:",
          _fmt_fps(cold_fps) + " fps for cold water, " + _fmt_fps(hot_fps) +
          " fps for hot water."),

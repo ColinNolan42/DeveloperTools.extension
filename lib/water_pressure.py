@@ -11,9 +11,10 @@
 #     tap, meter and RPZ losses are upstream of it and not modeled.
 #   - Pipe friction: Darcy-Weisbach, Swamee-Jain friction factor, drawn
 #     copper (Colin's choice over Hazen-Williams C=150). Against the code's
-#     Type L chart, Figure E103.3(3), it reads 4 to 10 percent LOW at every
-#     point checked; Hazen-Williams C=150 reads 2 to 10 percent low. Pinned by
-#     _test_water_pressure.TestFriction.
+#     Type L chart, Figure E103.3(3), from 1.5 to 8 fps it averages about 6
+#     percent LOW, from 18 below to 7 above (whole chart read 2026-12-31;
+#     Colin kept Darcy-Weisbach). Five points are pinned by
+#     _test_water_pressure.TestFriction, 4 to 10 percent low.
 #   - Fittings and valves: equivalent length from Table E103.3(6), added to
 #     the pipe they sit on and priced at that pipe's friction rate (code text
 #     E103.3 item 3.6). Fitting kind is read from the connector geometry,
@@ -419,6 +420,12 @@ def _outlet(graph, fixture, system, start_psi, origin_z, gpm_by_pipe):
     result.fixture_name = fixture.fixture_name or str(fixture.element_id)
     result.start_psi = float(start_psi)
     result.required_psi, result.row = required_pressure(fixture)
+    if result.required_psi is None:
+        result.notes.append(
+            "{} {}: Table 604.3 gives no minimum for this fixture, so its "
+            "pressure is not checked".format(
+                getattr(fixture, "type_name", "") or "Fixture",
+                fixture.element_id))
 
     path = path_to_fixture(graph, fixture.element_id, system)
     if path is None:
@@ -608,7 +615,7 @@ def basis_lines(start_psi):
     return [
         "P(outlet) = P(start) - {:.3f} x H(static) - friction - fittings - "
         "devices, against Table 604.3.".format(PSI_PER_FT_HEAD),
-        "P(start) = {:.1f} psi at the picked point. Friction by "
+        "P(start) = {:.1f} psi at the start point. Friction by "
         "Darcy-Weisbach. Fittings by Table E103.3(6).".format(float(start_psi)),
     ]
 

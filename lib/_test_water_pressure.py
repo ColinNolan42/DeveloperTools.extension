@@ -32,7 +32,8 @@ class Seg(object):
 class TestFriction(unittest.TestCase):
     """Against 2024 IPC Figure E103.3(3) (Type L), read off the vector chart
     (2026-10-20). Darcy-Weisbach reads 4 to 10 percent BELOW the chart at
-    every point; this test pins that band so a change in either direction is
+    these five points (over the whole chart about 6 percent below on average,
+    from 18 below to 7 above); this test pins that band so a change in either direction is
     seen. The worked example's own column (1.9 at 77 gpm) is not used: the
     example has known transcription errors."""
 

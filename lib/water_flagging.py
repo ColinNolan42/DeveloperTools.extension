@@ -146,21 +146,26 @@ def short_reason(result, dependents, steps=()):
     elif label == water_performance.PURPLE:
         text = "Oversized"
     elif label == water_performance.YELLOW:
-        text = "Velocity over limit"
+        text = "At table size, velocity over limit: review"
     else:
         text = _gray_reason(result.reason or "")
     if getattr(result, "existing", False):
         # An existing pipe is reported, never resized.
         text = "Existing pipe, " + text[:1].lower() + text[1:]
-    if dependents:
+    if dependents and label == water_performance.GRAY:
         text += ", {} more pipe(s) behind it depend on this".format(
+            len(dependents))
+    elif dependents:
+        # Each of them still needs its own size: fixing the first does not
+        # clear the rest.
+        text += ", and {} more pipe(s) downstream (check each)".format(
             len(dependents))
     if steps:
         shown = "; ".join("{} in at pipe {}".format(size, pid)
                           for pid, size in steps[:3])
         if len(steps) > 3:
             shown += "; +{} more".format(len(steps) - 3)
-        text += ". Size changes: " + shown
+        text += ". Required size becomes " + shown
     return text
 
 
@@ -194,6 +199,10 @@ def row_cells(item):
     required = "-"
     if r.label != water_performance.GRAY and r.required_nominal:
         required = "{} in".format(r.required_nominal)
+    # A pipe with nothing downstream has no flow: the table's first row is not
+    # a flow for it.
+    no_load = r.label == water_performance.GRAY and _gray_reason(
+        r.reason or "") in ("No demand downstream", "Heater has no load")
     return [
         str(item.number),
         r.label,
@@ -201,6 +210,6 @@ def row_cells(item):
         system,
         _size_text(r.drawn_in),
         required,
-        "{:.1f}".format(r.gpm) if r.gpm is not None else "-",
+        "{:.1f}".format(r.gpm) if r.gpm is not None and not no_load else "-",
         "{:.1f}".format(r.fps) if r.fps is not None else "-",
     ]

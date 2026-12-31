@@ -82,8 +82,25 @@ class TestSizeRuns(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].steps, [(4, "1")])
         text = water_flagging.row_cells(items[0])[2]
-        self.assertTrue(text.startswith("Undersized, 2 more pipe(s)"))
-        self.assertIn("1 in at pipe 4", text)
+        self.assertEqual(text, "Undersized, and 2 more pipe(s) downstream "
+                               "(check each). Required size becomes 1 in at "
+                               "pipe 4")
+
+    def test_a_pipe_with_no_load_shows_no_flow(self):
+        # Colin, 2026-12-31: it printed 3.0 gpm, the table's first row.
+        g = chain(P)
+        r = result(2, wp.GRAY, None)
+        r.gpm = 3.0
+        r.reason = "no fixture demand downstream - pipe is past the last"
+        cells = water_flagging.row_cells(
+            water_flagging.flag_items(g, {2: r})[0])
+        self.assertEqual(cells[2], "No demand downstream")
+        self.assertEqual(cells[6], "-")
+        # Gray for another reason still has a flow to show.
+        r.reason = "drawn size not read"
+        cells = water_flagging.row_cells(
+            water_flagging.flag_items(g, {2: r})[0])
+        self.assertEqual(cells[6], "3.0")
 
     def test_different_statuses_are_not_grouped(self):
         g = chain(P, P)

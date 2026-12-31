@@ -350,7 +350,7 @@ def head_equations(point):
         "/ 100",
         "7. Total psi = pipe friction + fittings + circuit setter + devices",
         "8. Head ft = {:.2f} ft/psi x total psi x (1 + safety factor) = "
-        "{:.2f} x {:.2f} x {:.2f} = {:.1f} ft".format(
+        "{:.2f} x {:.3f} x {:.2f} = {:.1f} ft".format(
             FT_PER_PSI, FT_PER_PSI, total, factor, point["head_ft"]),
     ]
 

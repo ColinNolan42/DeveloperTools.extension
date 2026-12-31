@@ -83,12 +83,21 @@ def run(doc, uidoc, output, forms):
         output.print_md("Stopped. Nothing was changed. " + stop)
         return False
 
+    output.print_md(_start_line(graph))
+    if settings.get("pressure_loss") and graph.origin_is_new_pipe:
+        output.print_md(
+            ":warning: {:.1f} psi is applied at element {}, where the new "
+            "piping meets existing. Confirm it is the pressure in the "
+            "existing main, not an RPZ outlet pressure.".format(
+                float(settings["start_psi"]), graph.origin_id))
+
     # Same order as Size Water, so the return is out of the supply tree
     # before demand is counted.
     detection = water_graph.detect_return_system_types(graph)
     water_graph.apply_return_system_types(
         graph, detection["detected"] - detection["unconfirmed"])
     return_ids = set(detection["detected"])
+    water_run._print_return_detection(output, detection)
 
     recirc = None
     if return_ids:
@@ -103,8 +112,9 @@ def run(doc, uidoc, output, forms):
         recirc=recirc)
 
     if not sizing["segments"]:
-        output.print_md("No pipes were found on this system. Nothing was "
-                        "changed.")
+        output.print_md("No pipes were found downstream of the start point. "
+                        "Check that the piping is connected to it, then run "
+                        "again. Nothing was changed.")
         return False
     if sizing.get("flush_valve_system"):
         output.print_md("The system serves a flush valve fixture: each cold "
@@ -128,15 +138,17 @@ def run(doc, uidoc, output, forms):
         _read_device_drops(graph)
         _read_levels(doc, graph)
     # Each extra check fails on its own: an error here is printed and the
-    # colored view and report the user asked for still get made.
+    # colored view and report the user asked for still get made. It also goes
+    # in the System errors, so the sheet never reads as if it had passed.
+    failed_checks = []
     pressure = None
     if settings.get("pressure_loss"):
         try:
             pressure = water_pressure.analyze(graph, sizing,
                                               settings["start_psi"])
         except Exception as exc:
-            output.print_md(":warning: Pressure loss failed, not reported: "
-                            "{}".format(str(exc)))
+            failed_checks.append("Pressure loss failed and is not reported: "
+                                 "{}".format(str(exc)))
     pumps = None
     if settings.get("pump_duty") and recirc is not None:
         try:
@@ -144,18 +156,31 @@ def run(doc, uidoc, output, forms):
                 graph, recirc, settings["circuit_setter_psi"],
                 settings["pump_safety_factor"])
         except Exception as exc:
-            output.print_md(":warning: Pump duty point failed, not reported: "
-                            "{}".format(str(exc)))
+            failed_checks.append("The pump duty point failed and is not "
+                                 "reported: {}".format(str(exc)))
 
     # The model checks and the numbered list of problem runs (one row per run,
     # the first pipe of it), then the system errors that can make the
     # results wrong (Colin, 2026-10-26).
     checks = water_checks.check_system(graph, return_ids)
     items = water_flagging.flag_items(graph, results) if results else []
-    system_errors = water_system_errors.collect(
-        graph, sizing, recirc, checks, items, pressure, pumps)
+    system_errors = [(water_system_errors.ERROR, text)
+                     for text in failed_checks]
+    system_errors.extend(water_system_errors.collect(
+        graph, sizing, recirc, checks, items, pressure, pumps))
 
     stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    # The result first, then the detail, then the views and sheet it made.
+    _print_report(output, results, settings["speed_tolerance"], items,
+                  system_errors, pressure)
+    if pressure is not None:
+        _print_pressure(output, pressure, settings["start_psi"])
+    if pumps:
+        _print_pumps(output, pumps, settings)
+    elif settings.get("pump_duty"):
+        output.print_md(_no_pump_line(recirc))
+    _print_basis(output, results, settings["speed_tolerance"])
+
     plans = []
     if results:
         fitting_labels = _fitting_labels(graph, results)
@@ -163,15 +188,6 @@ def run(doc, uidoc, output, forms):
                                                 results)
         plans = _make_colored_views(doc, output, view, floors, level_of, graph,
                                     results, fitting_labels, stamp, items)
-        _print_report(output, results, sizing, settings["speed_tolerance"],
-                      items, system_errors)
-    if pressure is not None:
-        _print_pressure(output, pressure, settings["start_psi"])
-    if pumps:
-        _print_pumps(output, pumps, settings)
-    elif settings.get("pump_duty"):
-        output.print_md("No hot water return was found, so there is no "
-                        "recirculation pump duty point.")
     extra = [t for t in [_pressure_table(pressure, settings["start_psi"])] +
              _pump_tables(pumps, settings) if t]
     # The WSFU take-off goes on the colored plan sheet, under the flagged
@@ -189,11 +205,30 @@ def run(doc, uidoc, output, forms):
                     settings["speed_tolerance"], extra, wsfu, items,
                     system_errors)
     else:
-        if extra:
-            _make_tables_sheet(doc, output, extra, stamp)
+        if extra or system_errors:
+            _make_tables_sheet(doc, output, extra, stamp, system_errors)
         if wsfu is not None:
             _create_wsfu_view(doc, output, *wsfu)
     return True
+
+
+def _start_line(graph):
+    """Where the run started and how much it reached, so a wrong pick shows."""
+    node = graph.nodes.get(graph.origin_id)
+    family = getattr(node, "family_name", "") or "element"
+    return ("Start point: **{} {}**. {} fixture(s) and {} water heater(s) "
+            "reached. If that is low, the start point is wrong.".format(
+                family, graph.origin_id, len(graph.fixture_ids),
+                len(graph.heater_ids)))
+
+
+def _no_pump_line(recirc):
+    """Why there is no pump duty point."""
+    if recirc is None:
+        return ("No hot water return was found, so there is no recirculation "
+                "pump duty point.")
+    return ("No recirculation pump duty point. See the System errors, or "
+            "confirm the hot water return System Type above.")
 
 
 def _create_wsfu_view(doc, output, graph, sizing, header, recirc=None):
@@ -784,6 +819,9 @@ def _pressure_table(pressure, start_psi):
     if critical is not None:
         notes.insert(0, _critical_line(critical))
     notes.insert(0, water_pressure.outlet_summary(pressure))
+    notes.extend(_group_notes(sorted(set(
+        n for o in pressure["outlets"] if o.required_psi is None
+        for n in o.notes))))
     notes.extend(water_pressure.basis_lines(start_psi))
     # Only the outlets that do not pass (Colin, 2026-10-21). With none, the
     # summary line above the basis says so and no table is drawn.
@@ -792,8 +830,12 @@ def _pressure_table(pressure, start_psi):
             water_pressure.table_rows(pressure, failing_only=True), notes)
 
 
+PUMP_PRELIMINARY = "PRELIMINARY: verify by hand before selecting a pump."
+
+
 def _print_pumps(output, pumps, settings):
-    output.print_md("## Recirculation pump duty point")
+    output.print_md("## Recirculation pump duty point (preliminary)")
+    output.print_md(PUMP_PRELIMINARY)
     output.print_table(
         table_data=water_pump.table_rows(pumps),
         title="Pump duty point",
@@ -821,7 +863,7 @@ def _pump_tables(pumps, settings):
     line, then the system head chart for each heater."""
     if not pumps:
         return []
-    notes = [water_pump.flow_line(p) for p in pumps]
+    notes = [PUMP_PRELIMINARY] + [water_pump.flow_line(p) for p in pumps]
     tables = [("RECIRCULATION PUMP DUTY POINT", water_pump.TABLE_COLUMNS,
                water_pump.table_rows(pumps), notes)]
     for p in pumps:
@@ -833,9 +875,12 @@ def _pump_tables(pumps, settings):
     return tables
 
 
-def _make_tables_sheet(doc, output, tables, stamp):
-    """Pressure loss and pump tables on their own sheet, when the size and
-    velocity check (and so the colored plan) was not run."""
+def _make_tables_sheet(doc, output, tables, stamp, system_errors=None):
+    """System errors, pressure loss and pump tables on their own sheet, when
+    the size and velocity check (and so the colored plan) was not run."""
+    if system_errors:
+        tables = [("SYSTEM ERRORS", [("", 0.9)], [],
+                   water_system_errors.lines(system_errors))] + list(tables)
     transaction = Transaction(doc, "RJA Tools - Water Performance Sheet")
     transaction.Start()
     try:
@@ -937,21 +982,19 @@ def _make_sheet(doc, output, source_view, plans, results, stamp,
         ", WSFU take-off included" if wsfu is not None and wsfu_view else ""))
 
 
-def _print_report(output, results, sizing, tolerance, items=None,
-                  system_errors=None):
-    counts = water_performance.summarize(results.values())
+def _print_report(output, results, tolerance, items=None,
+                  system_errors=None, pressure=None):
+    """The result block: pipe counts and pressure together, so a pressure
+    failure is never missed under a clean pipe count, then the system errors
+    and the flagged pipes. Prints whichever checks were run."""
     output.print_md("## Result")
-    output.print_md(
-        "- GREEN (at table size): **{}**\n"
-        "- YELLOW (at table size, computed speed over limit): **{}**\n"
-        "- RED (drawn smaller than table, or load above it): **{}**\n"
-        "- PURPLE (drawn larger than table): **{}**\n"
-        "- GRAY (not judged): **{}**".format(
-            counts[water_performance.GREEN],
-            counts[water_performance.YELLOW],
-            counts[water_performance.RED],
-            counts[water_performance.PURPLE],
-            counts[water_performance.GRAY]))
+    if results:
+        _print_counts(output, results)
+    if pressure is not None:
+        output.print_md("**Pressure:** " +
+                        water_pressure.outlet_summary(pressure))
+        if pressure["critical"] is not None:
+            output.print_md(_critical_line(pressure["critical"]))
 
     entries = system_errors or []
     output.print_md("## System errors")
@@ -963,15 +1006,30 @@ def _print_report(output, results, sizing, tolerance, items=None,
     if items:
         output.print_table(
             table_data=[water_flagging.row_cells(i) for i in items],
-            title="Pipes needing attention",
+            title="Pipes needing attention (one row per run of pipe)",
             columns=water_flagging.CONSOLE_COLUMNS)
-    else:
+    elif results:
         output.print_md("Every judged pipe is at table size.")
 
+
+def _print_basis(output, results, tolerance):
+    """The basis of design every water output shall state."""
+    lines = (water_performance.basis_lines(tolerance) if results
+             else water_tables.basis_of_design_lines())
+    output.print_md("## Basis of design")
+    output.print_md(chr(10).join("    " + line for line in lines))
+
+
+def _print_counts(output, results):
+    counts = water_performance.summarize(results.values())
     output.print_md(
-        "    Velocity (fps) = gpm / (2.4483 x ID^2), ID in inches, ASTM B88 "
-        "Type L, at the drawn size\n"
-        "    Limits: 8 fps cold, 5 fps hot and return. Yellow when V > "
-        "limit x (1 + {:.2f}).\n"
-        "    Pass: drawn size = firm table size for the pipe's demand "
-        "(Table E103.3(3) flow).".format(float(tolerance)))
+        "- GREEN (at table size): **{}**\n"
+        "- YELLOW (at table size, computed speed over limit): **{}**\n"
+        "- RED (drawn smaller than table, or load above it): **{}**\n"
+        "- PURPLE (drawn larger than table): **{}**\n"
+        "- GRAY (not judged): **{}**".format(
+            counts[water_performance.GREEN],
+            counts[water_performance.YELLOW],
+            counts[water_performance.RED],
+            counts[water_performance.PURPLE],
+            counts[water_performance.GRAY]))
