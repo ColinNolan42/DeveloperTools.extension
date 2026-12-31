@@ -107,9 +107,10 @@ def run(doc, uidoc, output, forms):
                         "changed.")
         return False
     if sizing.get("flush_valve_system"):
-        output.print_md("The system serves a flush valve fixture: cold water "
-                        "demand uses the flush valve column of Table "
-                        "E103.3(3).")
+        output.print_md("The system serves a flush valve fixture: each cold "
+                        "water pipe with one downstream uses the flush valve "
+                        "column of Table E103.3(3), the others the flush tank "
+                        "column.")
 
     results = {}
     if settings["velocity"]:

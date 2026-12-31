@@ -211,8 +211,8 @@ def basis_lines(speed_tolerance=SPEED_TOLERANCE):
                  "{:.0f} percent over the limit.".format(
                      cold, hot, float(speed_tolerance) * 100.0))
     lines.append("  Flow: 2024 IPC Table E103.3(3), with the flush valve "
-                 "column for cold water when the system serves a flush valve "
-                 "fixture.")
+                 "column for each cold water pipe that has a flush valve "
+                 "fixture downstream.")
     return lines
 
 

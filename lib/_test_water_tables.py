@@ -354,6 +354,8 @@ class TestBasisOfDesignRows(unittest.TestCase):
     def test_states_the_flush_valve_column(self):
         rows = dict(wt.basis_of_design_rows())
         self.assertIn("flush valve column", rows["Demand:"])
+        self.assertIn("downstream", rows["Demand:"])
+        self.assertNotIn("When the system serves", rows["Demand:"])
         self.assertIn("gpm", rows["Pipe sizing:"])
 
     def test_every_row_is_a_sentence(self):
@@ -363,8 +365,8 @@ class TestBasisOfDesignRows(unittest.TestCase):
 
 
 class TestFlushValveDemand(unittest.TestCase):
-    """Table E103.3(3) flush valve column, whole cold system (Colin,
-    2026-10-21), sized on gpm against the firm table restated in gpm."""
+    """Table E103.3(3) flush valve column, pipe by pipe (Colin,
+    2026-12-31), sized on gpm against the firm table restated in gpm."""
 
     def test_column_choice(self):
         self.assertEqual(wt.demand_gpm(10, False)["curve"],

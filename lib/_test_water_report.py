@@ -5,8 +5,8 @@ Stubs the Revit assemblies so the whole chain (demand -> size -> printed
 report) can be exercised in plain CPython. This proves the arithmetic and the
 layout only. It does NOT prove traversal against a real model.
 
-Run:  python _test_water_report.py          (prints the report)
-      python _test_water_report.py --test   (asserts, exits non-zero on fail)
+Run:  python _test_water_report.py            (asserts, exits non-zero on fail)
+      python _test_water_report.py --sample   (prints a sample report)
 """
 
 import os
@@ -22,6 +22,8 @@ import shared_params        # noqa: E402
 import water_graph          # noqa: E402
 import water_sizing_engine  # noqa: E402
 import water_report         # noqa: E402
+import water_performance    # noqa: E402
+import water_pressure       # noqa: E402
 
 
 def connector(system, diameter_in):
@@ -164,6 +166,149 @@ class TestDemoSizing(unittest.TestCase):
         text.encode("ascii")
         for needle in ("SIZE WATER", "FLAGS", "2024 International Plumbing Code"):
             self.assertIn(needle, text)
+
+
+class TestFlushValveColumnPipeByPipe(unittest.TestCase):
+    """The Table E103.3(3) flush valve column goes only to a cold pipe with a
+    flush valve fixture downstream (Colin, 2026-12-31).
+
+        origin -> main(2) -> tee(3) -+-> wcPipe(4) -> WC(5) 10 cold
+                                     +-> branch(6) -> tee(7) -> 3 lavs, 2 each
+                                     |               and a mop sink, 3
+                                     +-> feed(8) -> heater(9), hot 6.75
+    """
+
+    def build(self, flush_valve=True):
+        g = make_graph()
+        g.origin_id = 1
+        add_node(g, 1, water_graph.KIND_ORIGIN)
+
+        def pipe(nid, parent, system=COLD):
+            node = add_node(g, nid, water_graph.KIND_PIPE, parent=parent,
+                            system=system, length_feet=5.0)
+            node.system_type_id = 1823 if system == COLD else 1824
+            return node
+        pipe(2, 1)
+        add_node(g, 3, water_graph.KIND_FITTING, parent=2)
+        pipe(4, 3)
+        wc = add_node(g, 5, water_graph.KIND_FIXTURE, parent=4, cw=10.0,
+                      total=10.0, flush_valve=flush_valve)
+        wc.connectors = [connector(COLD, 1.0)]
+        pipe(6, 3)
+        add_node(g, 7, water_graph.KIND_FITTING, parent=6)
+        served = []
+        for n, (hot, total) in enumerate([(1.5, 2.0)] * 3 + [(2.25, 3.0)]):
+            pipe(20 + n, 7)
+            fixture = add_node(g, 30 + n, water_graph.KIND_FIXTURE,
+                               parent=20 + n, cw=hot, hw=hot, total=total)
+            fixture.connectors = [connector(COLD, 0.5)]
+            served.append(30 + n)
+        pipe(8, 3)
+        heater = add_node(g, 9, water_graph.KIND_HEATER, parent=8,
+                          served=served)
+        heater.connectors = []
+        return g
+
+    def sized(self, g):
+        water_graph._assign_demand(g)
+        res = water_sizing_engine.size_network(g)
+        return res, dict((s.element_id, s) for s in res["segments"])
+
+    def test_branch_without_a_flush_valve_uses_the_flush_tank_column(self):
+        _res, by_id = self.sized(self.build())
+        self.assertAlmostEqual(by_id[6].demand_wsfu, 9.0)
+        self.assertAlmostEqual(by_id[6].demand_gpm, 13.7, places=1)
+        self.assertEqual(by_id[6].nominal_size, "1")
+        self.assertNotIn("flush valve", by_id[6].rule)
+
+    def test_heater_feed_uses_the_flush_tank_column(self):
+        _res, by_id = self.sized(self.build())
+        self.assertAlmostEqual(by_id[8].demand_wsfu, 6.75)
+        self.assertAlmostEqual(by_id[8].demand_gpm, 11.5, places=1)
+        self.assertEqual(by_id[8].nominal_size, "1")
+
+    def test_a_pipe_serving_both_uses_the_flush_valve_column_for_it_all(self):
+        # Every fixture is reached directly, so the main counts 10 + 9.
+        res, by_id = self.sized(self.build())
+        self.assertAlmostEqual(by_id[2].demand_wsfu, 19.0)
+        valve = water_report.water_tables.demand_gpm(19.0, True)["gpm"]
+        self.assertAlmostEqual(by_id[2].demand_gpm, valve)
+        self.assertIn("flush valve", by_id[2].rule)
+        self.assertTrue(res["flush_valve_system"])
+
+    def test_the_flush_valve_branch_keeps_its_column(self):
+        _res, by_id = self.sized(self.build())
+        self.assertAlmostEqual(by_id[4].demand_gpm, 27.0)
+
+    def test_twenty_nine_wsfu_with_a_flush_valve(self):
+        g = self.build()
+        g.nodes[5].cw_wsfu = g.nodes[5].total_wsfu = 20.0
+        _res, by_id = self.sized(g)
+        self.assertAlmostEqual(by_id[2].demand_wsfu, 29.0)
+        self.assertAlmostEqual(by_id[2].demand_gpm, 41.2, places=1)
+        self.assertEqual(by_id[2].nominal_size, "1-1/2")
+
+    def test_no_flush_valve_no_change(self):
+        res, by_id = self.sized(self.build(flush_valve=False))
+        self.assertFalse(res["flush_valve_system"])
+        tank = water_report.water_tables
+        for seg in by_id.values():
+            self.assertAlmostEqual(
+                seg.demand_gpm, tank.demand_gpm(seg.demand_wsfu)["gpm"])
+
+    def test_a_flush_valve_with_no_cold_load_does_not_count(self):
+        g = self.build()
+        g.nodes[5].cw_wsfu = 0.0
+        _res, by_id = self.sized(g)
+        self.assertNotIn("flush valve", by_id[2].rule)
+
+    def test_the_answer_moves_with_the_flush_valve_on_the_next_pass(self):
+        # Demand is redone after the return split: no answer may be stale.
+        g = self.build()
+        self.sized(g)
+        g.nodes[5].is_flush_valve = False
+        g.nodes[30].is_flush_valve = True
+        _res, by_id = self.sized(g)
+        self.assertNotIn("flush valve", by_id[4].rule)
+        self.assertIn("flush valve", by_id[6].rule)
+        self.assertNotIn("flush valve", by_id[8].rule)
+
+    def test_existing_pipes_are_judged_on_their_own_column(self):
+        g = self.build()
+        for nid, drawn in ((2, 1.25), (4, 1.0), (6, 1.0)):
+            g.nodes[nid].is_existing = True
+            g.nodes[nid].diameter_inches = drawn
+        _res, by_id = self.sized(g)
+        self.assertEqual([by_id[n].required_nominal for n in (2, 4, 6)],
+                         ["1-1/2", "1-1/4", "1"])
+        self.assertEqual([bool(by_id[n].upsize_needed) for n in (2, 4, 6)],
+                         [True, True, False])
+
+    def test_water_performance_judges_the_branch_on_its_own_column(self):
+        g = self.build()
+        g.nodes[6].diameter_inches = 1.0
+        _res, by_id = self.sized(g)
+        judged = water_performance.classify(by_id[6], "cold")
+        self.assertEqual(judged.label, water_performance.GREEN)
+        self.assertAlmostEqual(judged.gpm, 13.7, places=1)
+
+    def test_pressure_loss_uses_each_pipe_s_own_flow(self):
+        g = self.build()
+        for nid, drawn in ((2, 1.5), (6, 1.0), (20, 0.5)):
+            g.nodes[nid].diameter_inches = drawn
+        for node in g.nodes.values():
+            node.device_drop_psi = None
+        res, by_id = self.sized(g)
+        outlets = water_pressure.analyze(g, res, 55.0)["outlets"]
+        lav = [o for o in outlets if o.fixture_id == 30 and
+               o.system == water_pressure.COLD][0]
+        expected = sum(
+            5.0 / 100.0 * water_pressure.friction_psi_per_100ft(
+                gpm, water_performance.inside_diameter_in(size))
+            for gpm, size in (
+                (water_report.water_tables.demand_gpm(19.0, True)["gpm"], 1.5),
+                (13.7, 1.0), (by_id[20].demand_gpm, 0.5)))
+        self.assertAlmostEqual(lav.pipe_psi, expected, places=2)
 
 
 class TestDownsizeAfterTheTee(unittest.TestCase):
@@ -417,7 +562,9 @@ def _print_report():
 
 
 if __name__ == "__main__":
-    if "--test" in sys.argv:
+    # The tests run by default: a plain run used to print a sample report and
+    # test nothing (found 2026-12-31). --sample prints that report.
+    if "--sample" not in sys.argv:
         suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
         res = unittest.TextTestRunner(verbosity=2).run(suite)
         print("SUMMARY: {} run, {} failed, {} errors".format(

@@ -243,8 +243,9 @@ def exceptions_compact(graph, sizing_result):
             "{} ({})".format(graph.system_types[t], t)
             for t in sorted(graph.system_types.keys())))
     if sizing_result.get("flush_valve_system"):
-        lines.append("Flush valve system: cold water sized on gpm, flush "
-                     "valve column of Table E103.3(3).")
+        lines.append("Flush valve fixtures: each cold water pipe with one "
+                     "downstream is sized on gpm, flush valve column of "
+                     "Table E103.3(3). The others use the flush tank column.")
     if len(lines) == 2:
         lines.append("None.")
     lines.append("=" * 78)
@@ -396,17 +397,19 @@ def wsfu_load_lines(data):
     served by both, as a diversity allowance, so the columns are deliberately
     not additive.
 
-    The gpm follows the Table E103.3(3) column the sizing used, and says
-    which (Colin, 2026-10-21): flushometer valve for cold water on a system
-    serving a flush valve fixture, flush tank otherwise and for hot water.
+    The gpm is the whole system's, so it follows the Table E103.3(3) column
+    of the building main, and says which (Colin, 2026-10-21): flushometer
+    valve for cold water when the main serves a flush valve fixture, flush
+    tank otherwise and for hot water.
     """
     cold = water_tables.demand_gpm(data["ext_total"],
                                    data.get("flush_valve_system", False))
     hot = water_tables.wsfu_to_gpm(data["ext_hot"])
     if cold["curve"] == water_tables.CURVE_FLUSHOMETER:
-        basis = ("WSFU to gpm: 2024 IPC Table E103.3(3). Cold water uses the "
-                 "flushometer valve column (the system serves a flush valve "
-                 "fixture), hot water the flush tank column.")
+        basis = ("WSFU to gpm: 2024 IPC Table E103.3(3). The cold water "
+                 "design load uses the flushometer valve column (the main "
+                 "serves a flush valve fixture), hot water the flush tank "
+                 "column.")
     elif data.get("flush_valve_system"):
         basis = ("WSFU to gpm: 2024 IPC Table E103.3(3), flush tank column. "
                  "The system serves a flush valve fixture, but the cold load "

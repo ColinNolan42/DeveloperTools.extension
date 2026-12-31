@@ -107,6 +107,10 @@ class WaterNode(object):
         # by _assign_parallel_hot_demand)
         self.parallel_leg = False
 
+        # Cold pipe with a flush valve fixture downstream: the Table E103.3(3)
+        # flush valve column applies to it (set by _assign_demand)
+        self.serves_flush_valve = False
+
         # Sizing results, filled by the sizing engine
         self.demand_wsfu   = 0.0
         self.assigned_size = None
@@ -1410,6 +1414,11 @@ def _assign_demand(graph):
     cold pipe carries the group's hot load times the share of the group's
     heaters downstream of it: the cold feed to one of two heaters carries
     half, the common cold header ahead of both carries all of it.
+
+    A cold pipe is also marked serves_flush_valve when a flush valve fixture
+    is on the cold tree below it (Colin, 2026-12-31). The flush valve column
+    of Table E103.3(3) goes pipe by pipe: a lavatory branch or a water heater
+    feed is not sized for a flush valve it does not serve.
     """
     groups = heater_groups(graph)
     group_fixtures = {}
@@ -1421,6 +1430,7 @@ def _assign_demand(graph):
         if node.kind != KIND_PIPE:
             continue
         node.parallel_leg = False   # demand is redone after the return split
+        node.serves_flush_valve = False
 
         downstream = graph.descendants(node.element_id, node.system)
 
@@ -1462,6 +1472,8 @@ def _assign_demand(graph):
             if fid not in direct:
                 total += graph.nodes[fid].hw_wsfu * share
         node.demand_wsfu = total
+        node.serves_flush_valve = any(
+            _is_cold_flush_valve(graph.nodes[fid]) for fid in direct)
 
     _assign_parallel_hot_demand(graph, groups)
     _assign_parallel_backflow_demand(graph)
@@ -1541,7 +1553,8 @@ def _assign_parallel_backflow_demand(graph):
     leg hangs off the main as a dead end with nothing downstream, which would
     leave it at zero demand and size a pipe that really carries flow at the
     minimum. That leg takes the demand of the picked RPZ's own outlet pipe, so
-    the result is the same from either pick (E18, Colin 2026-10-26).
+    the result is the same from either pick (E18, Colin 2026-10-26). It takes
+    that pipe's Table E103.3(3) column too.
     """
     cold = shared_params.SYSTEM_DOMESTIC_COLD_WATER
     graph.parallel_backflow = []
@@ -1549,12 +1562,15 @@ def _assign_parallel_backflow_demand(graph):
     if origin is None or origin.kind != KIND_ORIGIN:
         return
     full = 0.0
+    flush_valve = False
     for child_id in origin.children_by_system.get(cold, []):
         # The RPZ outlet often goes through a transition before the first
         # pipe (bench 4C), so look through fittings for it.
         child = _first_pipe_below(graph, child_id, cold)
         if child is not None:
             full = max(full, float(child.demand_wsfu or 0.0))
+            flush_valve = (flush_valve or
+                           getattr(child, "serves_flush_valve", False))
     if full <= 0.0:
         return
     # Where a leg starts: the other backflow preventer itself when the walk
@@ -1605,6 +1621,7 @@ def _assign_parallel_backflow_demand(graph):
             continue
         for pid in leg:
             graph.nodes[pid].demand_wsfu = full
+            graph.nodes[pid].serves_flush_valve = flush_valve
         if preventer_id not in done:
             done.add(preventer_id)
             graph.parallel_backflow.append(preventer_id)
@@ -1829,16 +1846,22 @@ def name_is_flush_valve(*names):
     return "flushometer valve" in text or "flush valve" in text
 
 
+def _is_cold_flush_valve(node):
+    """A flush valve fixture that loads the cold water."""
+    return bool(getattr(node, "is_flush_valve", False) and
+                float(node.cw_wsfu or 0.0) > 0.0)
+
+
 def has_flush_valves(graph):
     """True when the system serves at least one flush valve fixture on cold
-    water. Drives the Table E103.3(3) column for the whole cold system
-    (Colin, 2026-10-21)."""
+    water. Sets the Table E103.3(3) column of the take-off's whole system
+    design load; each pipe has its own answer in serves_flush_valve (Colin,
+    2026-12-31, replacing the whole system rule of 2026-10-21)."""
     for fid in graph.fixture_ids:
         node = graph.nodes.get(fid)
         if node is None:
             continue
-        if getattr(node, "is_flush_valve", False) and \
-                float(node.cw_wsfu or 0.0) > 0.0:
+        if _is_cold_flush_valve(node):
             return True
     return False
 

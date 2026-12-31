@@ -138,6 +138,22 @@ class ParallelRpz(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertEqual(list(seen)[0][0], (other,))
 
+    def test_both_outlet_legs_take_the_same_flush_valve_answer(self):
+        # Colin, 2026-12-31: the column goes pipe by pipe. The dead end leg
+        # has no fixture below it, so it takes the picked RPZ's outlet's.
+        for shape in ((1, 1, 1, True), (2, 1, 2, True), (3, 2, 4, False)):
+            legs, _service, main = self.layout(*shape)
+            for pick in (A, B):
+                for seed in range(SHUFFLES):
+                    g = self.walk(pick, seed)
+                    for flush in (True, False):
+                        g.nodes[10].is_flush_valve = flush
+                        water_graph._assign_demand(g)
+                        got = [g.nodes[i].serves_flush_valve
+                               for i in legs + main[:1]]
+                        self.assertEqual(got, [flush] * len(got))
+                        self.assertFalse(g.nodes[9].serves_flush_valve)
+
     def test_a_valve_in_place_of_the_second_rpz_is_left_alone(self):
         self.layout(2, 1, 2, second=False)
         for seed in range(SHUFFLES):

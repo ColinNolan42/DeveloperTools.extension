@@ -72,7 +72,7 @@ def size_network(graph, apply_minimums=True, return_system_type_ids=None,
     segments = []
     flags = []
     returns = set(return_system_type_ids or [])
-    # Table E103.3(3) column for the whole cold system (Colin, 2026-10-21).
+    # For the report line only: the column is picked pipe by pipe below.
     flush_valve_system = water_graph.has_flush_valves(graph)
 
     for node in graph.nodes.values():
@@ -98,11 +98,13 @@ def size_network(graph, apply_minimums=True, return_system_type_ids=None,
                       if node.system == shared_params.SYSTEM_DOMESTIC_HOT_WATER
                       else water_tables.SYSTEM_COLD)
 
-        # Demand in gpm. On a flush valve system cold water uses the flush
-        # valve column and is sized on gpm; everything else on WSFU.
+        # Demand in gpm. A cold pipe with a flush valve fixture downstream
+        # uses the flush valve column and is sized on gpm; everything else on
+        # WSFU (Colin, 2026-12-31).
         demand = water_tables.demand_gpm(
             node.demand_wsfu,
-            flush_valve_system and system_key == water_tables.SYSTEM_COLD)
+            system_key == water_tables.SYSTEM_COLD and
+            getattr(node, "serves_flush_valve", False))
         # Every load is WSFU: hose bibbs are 5 cold WSFU (Colin, 2026-10-29)
         # and there is no fixed gpm load (Colin, 2026-11-02).
         result.demand_gpm = demand["gpm"]

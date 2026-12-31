@@ -257,7 +257,8 @@ def firm_gpm_rows(system):
     Each row's WSFU limit is converted to the gpm Table E103.3(3) gives for
     that load, flush tank column: the flow the firm table allows in that size
     at its velocity limit. Used to size on gpm where WSFU cannot be looked up
-    directly (hot water return, and cold water on a flush valve system).
+    directly (hot water return, and a cold water pipe with a flush valve
+    fixture downstream).
     """
     rows = []
     limit_field = _SYSTEM_LIMIT_FIELDS[_system_key(system)]
@@ -309,15 +310,15 @@ def flush_valve_min_wsfu():
 HOSE_BIBB_WSFU = 5.0
 
 
-def demand_gpm(wsfu, flush_valve_system=False):
+def demand_gpm(wsfu, serves_flush_valve=False):
     """Probable demand for a load, choosing the Table E103.3(3) column.
 
-    On a flush valve system the flush valve column applies; a load below
-    that column's first row (it gives no value there) takes the flush tank
-    column. Returns dict: gpm, curve (the column used), status.
+    A cold pipe with a flush valve fixture downstream takes the flush valve
+    column; a load below that column's first row (it gives no value there)
+    takes the flush tank column. Returns dict: gpm, curve (the column used), status.
     """
     w = _to_nonneg_float(wsfu, "wsfu")
-    if flush_valve_system and w >= flush_valve_min_wsfu():
+    if serves_flush_valve and w >= flush_valve_min_wsfu():
         return wsfu_to_gpm(w, CURVE_FLUSHOMETER)
     return wsfu_to_gpm(w, CURVE_FLUSH_TANK)
 
@@ -542,10 +543,11 @@ _RETURN_BASIS = (
 
 
 def _demand_sentence(demand_table_id):
-    return (demand_table_id + ", flush tank column. When the system serves "
-            "a flush valve fixture, cold water uses the flush valve column; "
-            "a load below " + _fmt_fps(flush_valve_min_wsfu()) + " WSFU, the "
-            "first row of that column, uses the flush tank column.")
+    return (demand_table_id + ", flush tank column. A cold water pipe with "
+            "a flush valve fixture downstream uses the flush valve column for "
+            "its whole load; a load below " +
+            _fmt_fps(flush_valve_min_wsfu()) + " WSFU, the first row of that "
+            "column, uses the flush tank column.")
 
 
 # Printed label for a dialog row label, where the sentence reads better with
