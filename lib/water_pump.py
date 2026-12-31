@@ -6,7 +6,8 @@
 #         water_recirc.analyze works them out (the firm circ size calc).
 #   Head  the friction round the worst circuit (the index circuit): out of the
 #         heater along the hot supply to where the return leg starts, then
-#         back along the return to the heater. Each pipe is priced at the
+#         back along the return to the same heater, on its own run where the
+#         return splits to several. Each pipe is priced at the
 #         circulation flow it carries with no fixture drawing: a supply pipe
 #         carries the flow of every leg beyond it, a return pipe its
 #         accumulated return flow. Fittings and valves by Table E103.3(6),
@@ -23,6 +24,7 @@ import shared_params
 import water_graph
 import water_performance
 import water_pressure
+import water_recirc
 
 HOT = shared_params.SYSTEM_DOMESTIC_HOT_WATER
 FT_PER_PSI = 2.31
@@ -53,11 +55,10 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
         return []
 
     legs = recirc["legs"]
-    # The supply side of a leg can run through any water heater in parallel.
-    # Every one is tried with all the legs on it, and the worst is kept, so
-    # the supply side does not depend on which heater the walk found first.
-    # (Where the return splits to a port on each heater, water_recirc still
-    # ends it at the first one found.)
+    # A leg can run through any water heater in parallel. Every one is tried
+    # as its own circuit, its supply with all the legs on it and its own run
+    # of the return, and the worst is kept, so the head does not depend on
+    # which heater the walk found first.
     paths = {}               # heater -> {leg number: path}
     for leg in legs:
         start = leg["start_element_id"]
@@ -80,18 +81,21 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
             number = leg["number"]
             if number not in paths[heater]:
                 continue
-            circuit = _circuit(graph, leg, paths[heater][number], supply_gpm,
-                               recirc["pipe_gpm"], circuit_setter_psi)
-            circuit["heater_id"] = heater
-            circuit["parallel"] = len(
-                [h for h in paths if number in paths[h]]) > 1
-            known = notes.setdefault(number, [])
-            known.extend(n for n in circuit["notes"] if n not in known)
-            circuit["notes"] = known
-            best = circuits.get(number)
-            if best is None or (circuit["total_psi"] >
-                                best["total_psi"] + 1e-9):
-                circuits[number] = circuit
+            for ret_path in water_recirc.return_paths(graph, recirc, leg,
+                                                      heater):
+                circuit = _circuit(graph, leg, paths[heater][number],
+                                   supply_gpm, ret_path, recirc["pipe_gpm"],
+                                   circuit_setter_psi)
+                circuit["heater_id"] = heater
+                circuit["parallel"] = len(
+                    [h for h in paths if number in paths[h]]) > 1
+                known = notes.setdefault(number, [])
+                known.extend(n for n in circuit["notes"] if n not in known)
+                circuit["notes"] = known
+                best = circuits.get(number)
+                if best is None or (circuit["total_psi"] >
+                                    best["total_psi"] + 1e-9):
+                    circuits[number] = circuit
 
     for leg in legs:
         for heater in water_graph.untraced_heaters(graph,
@@ -114,7 +118,8 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
             # With several returns a row is named for the heater its return
             # ends at; governing_line says which heater set the head.
             "heater_id": (index["heater_id"]
-                          if index["parallel"] and one_return
+                          if one_return and index["heater_id"] is not None and
+                          (index["parallel"] or recirc.get("other_ends"))
                           else _heater_for(graph, root_id)),
             "supply_heater_id": (index["heater_id"] if index["parallel"]
                                  else None),
@@ -128,23 +133,7 @@ def duty_points(graph, recirc, circuit_setter_psi=DEFAULT_CIRCUIT_SETTER_PSI,
     return points
 
 
-def _return_path(graph, start_pipe_id):
-    """Ids from the leg's first return pipe to the return end, flow order."""
-    ids = []
-    current = start_pipe_id
-    seen = set()
-    tree = water_graph.TREE_RETURN
-    while current is not None and current not in seen:
-        seen.add(current)
-        ids.append(current)
-        node = graph.nodes.get(current)
-        if node is None:
-            break
-        current = node.parent_by_system.get(tree)
-    return ids
-
-
-def _circuit(graph, leg, supply_path, supply_gpm, return_gpm,
+def _circuit(graph, leg, supply_path, supply_gpm, ret_path, return_gpm,
              circuit_setter_psi):
     out = {"number": leg["number"], "method": leg["method"],
            "supply_psi": 0.0, "return_psi": 0.0, "fitting_psi": 0.0,
@@ -157,7 +146,6 @@ def _circuit(graph, leg, supply_path, supply_gpm, return_gpm,
         out["notes"].append("supply path to the heater not found, supply "
                             "side not counted")
         supply_path = []
-    ret_path = _return_path(graph, leg["start_pipe_id"])
 
     for path, flows, key in ((supply_path, supply_gpm, "supply_psi"),
                              (ret_path, return_gpm, "return_psi")):

@@ -14,10 +14,13 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _test_water_recirc import build_loop_and_branch, RETURN_TYPE  # noqa: E402
+from _test_water_graph import add_node, HOT  # noqa: E402
+from _test_water_recirc import (          # noqa: E402
+    build_loop_and_branch, build_split_return, hot_pipe, RETURN_TYPE)
 
 import water_graph      # noqa: E402
 import water_recirc     # noqa: E402
+import water_performance  # noqa: E402
 import water_pressure   # noqa: E402
 import water_pump       # noqa: E402
 
@@ -136,6 +139,142 @@ class TestHeadChart(unittest.TestCase):
         self.assertEqual(water_pump._nearest_rate(path, rates, 4), 1.5)
         self.assertEqual(water_pump._nearest_rate(path, rates, 0), 1.5)
         self.assertEqual(water_pump._nearest_rate([1, 2], {}, 0), 0.0)
+
+
+class SplitReturnTests(unittest.TestCase):
+    """The return splits to each heater after the pump: each heater is priced
+    as its own circuit, its supply with its own run of the return."""
+
+    def head(self, order=(1, 2), runs=(10.0, 100.0), supply=(30.0, 5.0),
+             ends="port", union=None, change=None):
+        """psi round the worst circuit. runs and supply: feet to heater 1 and
+        heater 2. All pipes 3/4 in. Pipes 24 and 26 are the runs, 10 and 52
+        the hot outlets. union: the pipe whose heater port has a union."""
+        def lay(g):
+            g.nodes[26].length_feet = runs[1]
+            g.nodes[52].length_feet = supply[1]
+            if union:
+                heater = {24: 1, 26: 2}[union]
+                g.loop_edges.remove((union, heater, HOT))
+                add_node(g, 300, water_graph.KIND_FITTING, system=HOT)
+                g.loop_edges += [(union, 300, HOT), (300, heater, HOT)]
+            if change:
+                change(g)
+        g = build_split_return(ends, order, change=lay)
+        g.nodes[24].length_feet = runs[0]
+        g.nodes[10].length_feet = supply[0]
+        for node in g.nodes.values():
+            if node.kind == water_graph.KIND_PIPE:
+                node.diameter_inches = 0.75
+        self.recirc = water_recirc.analyze(g, min_gpm=2.0)
+        self.point, = water_pump.duty_points(g, self.recirc, 1.0, 0.0)
+        return self.point["head_psi"]
+
+    def feet(self, feet, gpm):
+        return feet / 100.0 * water_pressure.friction_psi_per_100ft(
+            gpm, water_performance.inside_diameter_in(0.75))
+
+    def test_the_head_does_not_depend_on_which_heater_was_found_first(self):
+        for ends in ("port", "feed"):
+            for union in (None, 24, 26) if ends == "port" else (None,):
+                for runs in ((10.0, 100.0), (100.0, 10.0)):
+                    one, two = [self.head(o, runs, ends=ends, union=union)
+                                for o in ((1, 2), (2, 1))]
+                    self.assertAlmostEqual(one, two, 9, (ends, union, runs))
+
+    def test_a_longer_run_to_the_other_heater_raises_the_head(self):
+        # Same supply to both. 90 ft more at half of the 4 gpm total.
+        for order in ((1, 2), (2, 1)):
+            near = self.head(order, (10.0, 10.0), (30.0, 30.0))
+            for runs, worst in (((10.0, 100.0), 2), ((100.0, 10.0), 1)):
+                far = self.head(order, runs, (30.0, 30.0))
+                self.assertAlmostEqual(far - near, self.feet(90.0, 2.0))
+                self.assertEqual(self.point["supply_heater_id"], worst)
+
+    def test_one_heaters_supply_is_not_added_to_the_others_return(self):
+        # Heater 1: 130 ft of supply, 10 ft of return. Heater 2 the reverse.
+        for order in ((1, 2), (2, 1)):
+            both = self.head(order, (10.0, 130.0), (130.0, 10.0))
+            short = self.head(order, (10.0, 10.0), (10.0, 10.0))
+            self.assertAlmostEqual(
+                both - short, max(self.feet(120.0, 4.0),
+                                  self.feet(120.0, 2.0)))
+
+    def test_a_device_on_the_port_is_counted_on_its_own_run(self):
+        def drop(g):
+            g.nodes[300].device_drop_psi = 5.0
+        for order in ((1, 2), (2, 1)):
+            self.head(order, union=26, change=drop)
+            self.assertEqual(self.point["supply_heater_id"], 2)
+            circuit = water_pump.index_circuit(self.point)
+            self.assertEqual(circuit["device_psi"], 5.0)
+
+    def test_the_paths_themselves(self):
+        for order in ((1, 2), (2, 1)):
+            g = build_split_return("port", order)
+            r = water_recirc.analyze(g)
+            loop = [l for l in r["legs"] if l["start_pipe_id"] == 20][0]
+            for heater, run in ((1, 24), (2, 26)):
+                self.assertEqual(
+                    water_recirc.return_paths(g, r, loop, heater),
+                    [[20, 21, 22, 23, 25, run, heater]])
+            self.assertEqual(
+                len(water_recirc.return_paths(g, r, loop, None)), 2)
+            self.assertEqual(
+                len(water_recirc.return_paths(g, r, loop, 9)), 2)
+
+    def test_heaters_that_share_only_the_return(self):
+        # Heater 2 has its own supply to its own fixture, and the long run.
+        def own_supply(g):
+            g.loop_edges.remove((52, 11, HOT))
+            add_node(g, 53, water_graph.KIND_FIXTURE, parent=52, system=HOT,
+                     cw=1.5, hw=1.5, total=2.0, fixture_name="L-9")
+            hot_pipe(g, 54, 21, 12.0, RETURN_TYPE)
+            g.loop_edges.append((54, 53, HOT))
+        heads = []
+        for order in ((1, 2), (2, 1)):
+            heads.append(self.head(order, (10.0, 2000.0), change=own_supply))
+            self.assertEqual(self.point["heater_id"], 2, order)
+            self.assertIsNone(self.point["supply_heater_id"])
+        self.assertAlmostEqual(heads[0], heads[1], 9)
+
+    def test_a_run_with_an_elbow_is_followed_in_flow_order(self):
+        def elbow(g):
+            g.loop_edges.remove((26, 2, HOT))
+            add_node(g, 27, water_graph.KIND_FITTING, system=HOT)
+            hot_pipe(g, 28, 27, 5.0, RETURN_TYPE)
+            g.loop_edges += [(26, 27, HOT), (28, 2, HOT)]
+        for order in ((1, 2), (2, 1)):
+            g = build_split_return("port", order, change=elbow)
+            r = water_recirc.analyze(g)
+            loop = [l for l in r["legs"] if l["start_pipe_id"] == 20][0]
+            self.assertEqual(water_recirc.return_paths(g, r, loop, 2),
+                             [[20, 21, 22, 23, 25, 26, 27, 28, 2]])
+
+    def test_a_second_line_does_not_take_the_first_ones_runs(self):
+        # Pipe 62 is a line of its own into heater 1, which does not split.
+        def second_line(g):
+            hot_pipe(g, 60, 14, 8.0)
+            add_node(g, 61, water_graph.KIND_FIXTURE, parent=60, system=HOT,
+                     cw=1.5, hw=1.5, total=2.0, fixture_name="L-3")
+            hot_pipe(g, 62, 1, 20.0, RETURN_TYPE)
+            g.loop_edges.append((62, 61, HOT))
+        g = build_split_return("port", (1, 2), change=second_line)
+        r = water_recirc.analyze(g)
+        leg = [l for l in r["legs"] if l["start_pipe_id"] == 62][0]
+        for heater in (1, 2):
+            self.assertEqual(water_recirc.return_paths(g, r, leg, heater),
+                             [[62, 1]])
+
+    def test_one_run_is_followed_whichever_heater_supplies(self):
+        g = build_loop_and_branch()
+        water_graph.apply_return_system_types(g, [RETURN_TYPE])
+        r = water_recirc.analyze(g)
+        self.assertEqual(r["other_ends"], {})
+        loop = [l for l in r["legs"] if l["start_pipe_id"] == 20][0]
+        for heater in (1, 2, None):
+            self.assertEqual(water_recirc.return_paths(g, r, loop, heater),
+                             [[20, 21, 22, 23, 24, 1]])
 
 
 if __name__ == "__main__":
