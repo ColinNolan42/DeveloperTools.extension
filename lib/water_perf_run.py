@@ -827,12 +827,9 @@ def _pressure_table(pressure, start_psi):
             water_pressure.table_rows(pressure, failing_only=True), notes)
 
 
-PUMP_PRELIMINARY = "PRELIMINARY: verify by hand before selecting a pump."
-
-
 def _print_pumps(output, pumps, settings):
-    output.print_md("## Recirculation pump duty point (preliminary)")
-    output.print_md(PUMP_PRELIMINARY)
+    output.print_md("## Recirculation pump duty point")
+    output.print_md(water_pump.DUTY_POINT_NOTE)
     output.print_table(
         table_data=water_pump.table_rows(pumps),
         title="Pump duty point",
@@ -860,7 +857,8 @@ def _pump_tables(pumps, settings):
     line, then the system head chart for each heater."""
     if not pumps:
         return []
-    notes = [PUMP_PRELIMINARY] + [water_pump.flow_line(p) for p in pumps]
+    notes = [water_pump.DUTY_POINT_NOTE] + [water_pump.flow_line(p)
+                                            for p in pumps]
     tables = [("RECIRCULATION PUMP DUTY POINT", water_pump.TABLE_COLUMNS,
                water_pump.table_rows(pumps), notes)]
     for p in pumps:

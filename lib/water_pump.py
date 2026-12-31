@@ -355,6 +355,10 @@ def head_equations(point):
     ]
 
 
+DUTY_POINT_NOTE = ("Duty point, not a pump selection. Choose the pump from "
+                   "its curve.")
+
+
 def flow_line(point):
     """The pump flow as the sum of its circuit setter flows."""
     return (u"Pump duty point: flow = " + SIGMA + u" circuit setter flow = "
@@ -367,5 +371,5 @@ def basis_lines(circuit_setter_psi, safety_factor):
         "Head = {:.2f} ft/psi x (pipe friction + fittings + {:.2f} psi "
         "circuit setter + devices) x (1 + {:.2f}).".format(
             FT_PER_PSI, float(circuit_setter_psi), float(safety_factor)),
-        "A duty point, not a selection. Choose the pump from its curve.",
+        DUTY_POINT_NOTE,
     ]

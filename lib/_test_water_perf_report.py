@@ -172,7 +172,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn(note, text)
         self.assertIn(note, " ".join(self.sheet["tables"][0][3]))
 
-    def test_the_pump_result_is_marked_preliminary(self):
+    def test_the_pump_result_says_it_is_a_duty_point(self):
         point = {"gpm": 2.1, "head_ft": 6.8, "root_id": 9, "circuits": []}
         saved = (wpr.water_pump.table_rows, wpr.water_pump.head_rows)
         wpr.water_pump.table_rows = lambda _p: [["9", "2.1", "6.8", "1"]]
@@ -182,8 +182,12 @@ class ReportTests(unittest.TestCase):
             notes = wpr._pump_tables([point], {})[0][3]
         finally:
             wpr.water_pump.table_rows, wpr.water_pump.head_rows = saved
-        self.assertIn("(preliminary)", self.out.text())
-        self.assertIn(wpr.PUMP_PRELIMINARY, notes)
+        note = "Duty point, not a pump selection. Choose the pump from its curve."
+        self.assertIn(note, self.out.text())
+        self.assertIn(note, notes)
+        # The calc is approved (Colin, 2026-12-31).
+        self.assertNotIn("preliminary",
+                         (self.out.text() + " ".join(notes)).lower())
 
 
 if __name__ == "__main__":
